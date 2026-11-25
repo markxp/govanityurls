@@ -7,7 +7,8 @@ description: >-
   (`gcloud.sh`, ADC, Cloud Build mirroring), and `govanityurls` fallback
   wiring. Use when setting up CSR access, resolving CSR repository addresses,
   granting `roles/source.*` IAM bindings, configuring Git credential helpers, or
-  wiring `contrib/cloudsourcerepo` into Cloud Run / App Engine.
+  wiring `contrib/gcp/cloudsourcerepo`, `contrib/gcp/firestore`, or
+  `contrib/gcp/cloudtasks` into Cloud Run / App Engine.
 ---
 
 # Google Cloud Source Repositories (CSR) Connection Guide
@@ -54,8 +55,8 @@ CSR uses distinct hostnames and path structures depending on whether the caller 
      --quiet
    ```
 3. **In `govanityurls` (`go-import` & `go-source` Mapping)**:
-   * `RepoConfig.Repo` **must** use `source.developers.google.com/p/<project>/r/<repo>` (matches `cloudsourcerepo.Registry.ServerName()`).
-   * `cloudsourcerepo.Registry.Display()` ([contrib/cloudsourcerepo/cloudsourcerepo.go](file:///home/markxp/workspace/govanityurls/contrib/cloudsourcerepo/cloudsourcerepo.go)) automatically rewrites `source.developers.google.com/p/<project>/r/<repo>` into the 3-part `source.cloud.google.com/<project>/<repo>` `go-source` string.
+   * `cloudsourcerepo.NewRegistry(ctx, projectID)` matches both `source.developers.google.com/p/<project>/r/<repo>` and `source.cloud.google.com/<project>/<repo>`, normalizing `RepoConfig.Repo` to the canonical Git clone URL (`source.developers.google.com/p/<project>/r/<repo>`).
+   * `cloudsourcerepo.Registry.Normalize()` ([contrib/gcp/cloudsourcerepo/cloudsourcerepo.go](file:///home/markxp/workspace/govanityurls/contrib/gcp/cloudsourcerepo/cloudsourcerepo.go)) populates the 3-part `source.cloud.google.com/<project>/<repo>` `go-source` string (incorporating an explicit `RepoConfig.Subdir`).
 
 ---
 
@@ -123,21 +124,22 @@ git fetch csr
 ```
 
 ### C. Cloud Run / App Engine Workload (`govanityurls` Fallback)
-Wire `contrib/cloudsourcerepo` using Application Default Credentials (ADC) attached to the user-managed runtime service account:
+Wire `contrib/gcp/cloudsourcerepo` using Application Default Credentials (ADC) attached to the user-managed runtime service account:
 
 ```go
-csrChecker, err := cloudsourcerepo.NewService(ctx, csrProjectID)
+csrReg, err := cloudsourcerepo.NewRegistry(ctx, csrProjectID)
 if err != nil {
     // handle initialization error
 }
-csrRegistry := &cloudsourcerepo.Registry{Branch: "main"}
+ghReg, _ := github.NewRegistry()
+bbReg, _ := bitbucket.NewRegistry()
 
 app := govanityurls.NewApp(
     store,
     govanityurls.WithHost(vanityHost),
     govanityurls.WithCacheMaxAge(cacheMaxAgeSec),
-    govanityurls.WithFallback(csrChecker, csrRegistry),
-    govanityurls.WithRegistries(&github.Registry{}, &bitbucket.Registry{}),
+    govanityurls.WithFallback(csrReg),
+    govanityurls.WithRegistries(ghReg, bbReg, csrReg),
     govanityurls.WithTaskSubmitter(submitter),
     govanityurls.WithLogger(logger),
 )

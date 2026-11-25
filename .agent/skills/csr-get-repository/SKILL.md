@@ -108,14 +108,14 @@ gcloud source repos describe "${REPO_NAME}" \
 
 ---
 
-## 5. Codebase Integration (`contrib/cloudsourcerepo`)
+## 5. Codebase Integration (`contrib/gcp/cloudsourcerepo`)
 
-In `govanityurls`, [contrib/cloudsourcerepo/cloudsourcerepo.go](file:///home/markxp/workspace/govanityurls/contrib/cloudsourcerepo/cloudsourcerepo.go) wraps `projects.repos.get` via `google.golang.org/api/sourcerepo/v1`:
+In `govanityurls`, [contrib/gcp/cloudsourcerepo/cloudsourcerepo.go](file:///home/markxp/workspace/govanityurls/contrib/gcp/cloudsourcerepo/cloudsourcerepo.go) wraps `projects.repos.get` via `google.golang.org/api/sourcerepo/v1`:
 
-* `RepoChecker.CheckRepo(ctx, repoName)` trims leading slashes, formats `projects/{projectID}/repos/{repoName}`, calls `svc.Projects.Repos.Get(resourceName).Do()`, and returns `repo.Url` (mapping `404` to `"", nil`).
-* Used in `App` via `FallbackConfig` ([app.go](file:///home/markxp/workspace/govanityurls/app.go)) to auto-discover single-segment unregistered modules and persist them to storage.
+* `Registry.Resolve(ctx, moduleName)` trims leading slashes, formats `projects/{projectID}/repos/{repoName}`, calls `svc.Projects.Repos.Get(resourceName).Context(ctx).Do()`, normalizes `repo.Url` (`404` maps via `*googleapi.Error` to `nil, nil`), and returns a normalized `*storage.RepoConfig`.
+* Used in `App` via `WithFallback(csrReg)` ([options.go](file:///home/markxp/workspace/govanityurls/options.go)) to auto-discover single-segment unregistered modules and persist them to storage under `"/" + repoName`.
 * Run unit and integration tests:
   ```bash
-  go test -v ./contrib/cloudsourcerepo/...
-  GOOGLE_CLOUD_PROJECT="${PROJECT_ID}" go test -tags=integration -v ./contrib/cloudsourcerepo/...
+  go test -v ./contrib/gcp/cloudsourcerepo/...
+  GOOGLE_CLOUD_PROJECT="${PROJECT_ID}" go test -tags=integration -v ./contrib/gcp/cloudsourcerepo/...
   ```

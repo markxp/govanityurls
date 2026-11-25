@@ -107,7 +107,10 @@ func TestFirestoreStorage(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 
 	collection := "vanity_urls_test"
-	s := New(client, collection)
+	s, err := NewStorage(client, collection)
+	if err != nil {
+		t.Fatalf("NewStorage: %v", err)
+	}
 
 	cleanupData := func() {
 		iter := client.Collection(collection).DocumentRefs(ctx)

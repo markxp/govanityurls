@@ -83,7 +83,7 @@ func (app *App) postRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
 	trace.SpanFromContext(r.Context()).SetAttributes(
 		attrModulePath.String(strings.TrimPrefix(cr.Path, "/")),
 	)
-	if _, err := app.fixer.Fix(cr.Path, cr.RepoConfig); err != nil {
+	if _, err := app.fixer.Fix(cr.RepoConfig); err != nil {
 		http.Error(w, fmt.Sprintf("invalid payload: %v", err), http.StatusBadRequest)
 		return
 	}
@@ -148,7 +148,7 @@ func (app *App) asyncRegisterRepo(w http.ResponseWriter, r *http.Request) {
 		attrModulePath.String(strings.TrimPrefix(payload.Path, "/")),
 	)
 
-	if _, err := app.fixer.Fix(payload.Path, payload.Config); err != nil {
+	if _, err := app.fixer.Fix(payload.Config); err != nil {
 		http.Error(w, fmt.Sprintf("invalid payload: %v", err), http.StatusBadRequest)
 		return
 	}

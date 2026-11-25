@@ -21,21 +21,17 @@ func WithCacheMaxAge(seconds int) AppOption {
 	}
 }
 
-// WithFallback configures a repository fallback lookup checker and its registry fixer
-// (ignored unless both checker and reg are non-nil).
-func WithFallback(checker registry.RepoChecker, reg registry.Registry) AppOption {
+// WithFallback configures a fallback repository resolver invoked when an import path
+// is missing from primary storage (ignored if resolver is nil).
+func WithFallback(resolver registry.FallbackResolver) AppOption {
 	return func(app *App) {
-		if checker != nil && reg != nil {
-			app.fallback = &fallbackConfig{
-				checker:  checker,
-				registry: reg,
-			}
-			app.fixer.Add(reg)
+		if resolver != nil {
+			app.fallback = resolver
 		}
 	}
 }
 
-// WithRegistries registers additional VCS metadata providers on the App fixer.
+// WithRegistries registers additional VCS metadata normalization providers on the App fixer.
 func WithRegistries(registries ...registry.Registry) AppOption {
 	return func(app *App) {
 		for _, reg := range registries {

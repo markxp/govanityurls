@@ -29,17 +29,12 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-type fallbackConfig struct {
-	checker  registry.RepoChecker
-	registry registry.Registry
-}
-
 // App represents a configured Go vanity URL HTTP application.
 type App struct {
 	host          string
 	cacheMaxAge   int
 	storage       storage.Storage
-	fallback      *fallbackConfig
+	fallback      registry.FallbackResolver
 	fixer         *repofix.Fixer
 	taskSubmitter TaskSubmitter
 	logger        AttrLogger
@@ -138,19 +133,14 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Fallback lookup on first segment when no match exists in storage.
+	// 2. Fallback resolution on first segment when no match exists in storage.
 	if config == nil && app.fallback != nil {
-		repoURL, err := app.fallback.checker.CheckRepo(ctx, repoName)
-		if err == nil && repoURL != "" {
-			config = &storage.RepoConfig{
-				Repo: repoURL,
-			}
-			config, err = app.fixer.Fix(repoName, config)
-			if err != nil {
-				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-				return
-			}
-			_ = app.doRegisterRepo(ctx, repoName, config)
+		config, err = app.resolveFallback(ctx, repoName)
+		if err != nil {
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		if config != nil {
 			modulePath = repoName
 			if len(fullPathSegments) > 1 {
 				subpath = strings.Join(fullPathSegments[1:], "/")
@@ -185,6 +175,28 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 		app.logger.LogAttrs(ctx, slog.LevelError, "Failed to render vanity page", slog.Any("error", err))
 		http.Error(w, "cannot render the page", http.StatusInternalServerError)
 	}
+}
+
+func (app *App) resolveFallback(ctx context.Context, repoName string) (*storage.RepoConfig, error) {
+	cfg, err := app.fallback.Resolve(ctx, repoName)
+	if err != nil {
+		app.logger.LogAttrs(ctx, slog.LevelError, "Fallback repository resolution failed", slog.String("repo", repoName), slog.Any("error", err))
+		return nil, err
+	}
+	if cfg == nil {
+		return nil, nil
+	}
+
+	cfg, err = app.fixer.Fix(cfg)
+	if err != nil {
+		app.logger.LogAttrs(ctx, slog.LevelError, "Fallback repository config validation failed", slog.String("repo", repoName), slog.Any("error", err))
+		return nil, err
+	}
+
+	if err := app.doRegisterRepo(ctx, "/"+repoName, cfg); err != nil {
+		app.logger.LogAttrs(ctx, slog.LevelWarn, "Failed to persist fallback repository config", slog.String("path", "/"+repoName), slog.Any("error", err))
+	}
+	return cfg, nil
 }
 
 func (app *App) derivedHost(r *http.Request) string {

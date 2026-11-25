@@ -2,6 +2,8 @@ package govanityurls
 
 import (
 	"context"
+	"errors"
+	"html"
 	"io"
 	"maps"
 	"net/http"
@@ -10,10 +12,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/markxp/govanityurls/contrib/cloudsourcerepo"
+	"github.com/markxp/govanityurls/contrib/gcp/cloudsourcerepo"
 	"github.com/markxp/govanityurls/contrib/github"
 	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
+	"google.golang.org/api/option"
 )
 
 type mockStorage struct {
@@ -61,15 +64,19 @@ func (m *mockStorage) Delete(_ context.Context, path string) error {
 	return nil
 }
 
-type mockRepoChecker struct {
+type mockFallbackResolver struct {
 	repos map[string]string
+	err   error
 }
 
-func (m *mockRepoChecker) CheckRepo(_ context.Context, repoName string) (string, error) {
-	if url, ok := m.repos[repoName]; ok {
-		return url, nil
+func (m *mockFallbackResolver) Resolve(_ context.Context, moduleName string) (*storage.RepoConfig, error) {
+	if m.err != nil {
+		return nil, m.err
 	}
-	return "", nil
+	if repoURL, ok := m.repos[moduleName]; ok {
+		return &storage.RepoConfig{Repo: repoURL}, nil
+	}
+	return nil, nil
 }
 
 type stubTaskSubmitter struct{}
@@ -77,16 +84,25 @@ type stubTaskSubmitter struct{}
 func (s *stubTaskSubmitter) CreateTask(context.Context, *WriteConfigPayload) error { return nil }
 func (s *stubTaskSubmitter) Close(context.Context) error                           { return nil }
 
-func newTestServer(store storage.Storage, checker registry.RepoChecker, reg registry.Registry, submitter TaskSubmitter, cacheMaxAge int) *http.ServeMux {
+func newTestServer(store storage.Storage, resolver registry.FallbackResolver, extraReg registry.Registry, submitter TaskSubmitter, cacheMaxAge int) *http.ServeMux {
+	ghReg, err := github.NewRegistry()
+	if err != nil {
+		panic(err)
+	}
+	regs := []registry.Registry{ghReg}
+	if extraReg != nil {
+		regs = append(regs, extraReg)
+	}
+
 	opts := []AppOption{
 		WithHost("example.com"),
-		WithRegistries(&github.Registry{}),
+		WithRegistries(regs...),
 	}
 	if cacheMaxAge > 0 {
 		opts = append(opts, WithCacheMaxAge(cacheMaxAge))
 	}
-	if checker != nil && reg != nil {
-		opts = append(opts, WithFallback(checker, reg))
+	if resolver != nil {
+		opts = append(opts, WithFallback(resolver))
 	}
 	if submitter != nil {
 		opts = append(opts, WithTaskSubmitter(submitter))
@@ -98,11 +114,17 @@ func newTestServer(store storage.Storage, checker registry.RepoChecker, reg regi
 }
 
 func TestHandler(t *testing.T) {
+	csrReg, err := cloudsourcerepo.NewRegistry(context.Background(), "test-project", cloudsourcerepo.WithClientOptions(option.WithoutAuthentication()))
+	if err != nil {
+		t.Fatalf("cloudsourcerepo.NewRegistry: %v", err)
+	}
+
 	tests := []struct {
 		name       string
 		path       string // requested path
 		registered map[string]*storage.RepoConfig
 		csrRepos   map[string]string
+		csrErr     error
 
 		wantStatus int
 		goImport   string
@@ -111,7 +133,7 @@ func TestHandler(t *testing.T) {
 	}{
 		{
 			name: "found in storage",
-			path: "/portmidi",
+			path: "/portmidi?go-get=1",
 			registered: map[string]*storage.RepoConfig{
 				"/portmidi": {
 					Repo:    "https://github.com/rakyll/portmidi",
@@ -130,24 +152,26 @@ func TestHandler(t *testing.T) {
 			wantStatus: http.StatusNotFound,
 		},
 		{
-			name: "found in CSR",
-			path: "/my-repo",
-			csrRepos: map[string]string{
-				"my-repo": "https://source.developers.google.com/p/test-project/r/my-repo",
-			},
+			name:       "found in CSR with go-get=1",
+			path:       "/my-repo?go-get=1",
+			csrRepos:   map[string]string{"my-repo": "https://source.developers.google.com/p/test-project/r/my-repo"},
 			wantStatus: http.StatusOK,
 			goImport:   "example.com/my-repo git https://source.developers.google.com/p/test-project/r/my-repo",
-			goSource:   "example.com/my-repo https://source.cloud.google.com/p/test-project/r/my-repo https://source.cloud.google.com/p/test-project/r/my-repo/+/main:{dir} https://source.cloud.google.com/p/test-project/r/my-repo/+/main:{dir}/{file}#L{line}",
+			goSource:   "example.com/my-repo https://source.cloud.google.com/test-project/my-repo https://source.cloud.google.com/test-project/my-repo/+/main:{dir} https://source.cloud.google.com/test-project/my-repo/+/main:{dir}/{file}#L{line}",
 		},
 		{
-			name: "found in CSR with sub-path",
-			path: "/my-repo/subpkg",
-			csrRepos: map[string]string{
-				"my-repo": "https://source.developers.google.com/p/test-project/r/my-repo",
-			},
+			name:       "found in CSR with sub-path",
+			path:       "/my-repo/subpkg",
+			csrRepos:   map[string]string{"my-repo": "https://source.developers.google.com/p/test-project/r/my-repo"},
 			wantStatus: http.StatusOK,
 			goImport:   "example.com/my-repo git https://source.developers.google.com/p/test-project/r/my-repo",
 			humanCheck: "Documentation",
+		},
+		{
+			name:       "fallback resolver error returns 500",
+			path:       "/broken-repo?go-get=1",
+			csrErr:     errors.New("upstream CSR failure"),
+			wantStatus: http.StatusInternalServerError,
 		},
 		{
 			name: "with subdir and go-get=1",
@@ -234,8 +258,8 @@ func TestHandler(t *testing.T) {
 			}
 			maps.Copy(store.data, test.registered)
 
-			csrChecker := &mockRepoChecker{repos: test.csrRepos}
-			mux := newTestServer(store, csrChecker, &cloudsourcerepo.Registry{}, nil, 0)
+			resolver := &mockFallbackResolver{repos: test.csrRepos, err: test.csrErr}
+			mux := newTestServer(store, resolver, csrReg, nil, 0)
 			ts := httptest.NewServer(mux)
 			t.Cleanup(ts.Close)
 
@@ -267,12 +291,17 @@ func TestHandler(t *testing.T) {
 					}
 				}
 			} else {
-				// Human page
 				if test.humanCheck != "" && !strings.Contains(string(data), test.humanCheck) {
 					t.Errorf("expected human landing page to contain %q, but not found", test.humanCheck)
 				}
 				if findMeta(data, "go-import") != "" {
 					t.Errorf("meta go-import should be empty for human page")
+				}
+			}
+
+			if len(test.csrRepos) > 0 {
+				if cached, err := store.Get(context.Background(), "/my-repo"); err != nil || cached == nil {
+					t.Errorf("expected CSR fallback result to be cached under /my-repo, got (%v, %v)", cached, err)
 				}
 			}
 		})
@@ -290,7 +319,7 @@ func findMeta(data []byte, name string) string {
 	if !ok {
 		return ""
 	}
-	return before
+	return html.UnescapeString(before)
 }
 
 func TestCacheHeader(t *testing.T) {

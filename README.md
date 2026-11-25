@@ -24,9 +24,9 @@ Repositories are configured dynamically. The schema details are as follows:
 | :--- | :--- | :--- |
 | `path` | **Yes** | The import path prefix (must start with `/`, e.g., `/my-pkg`). |
 | `repo` | **Yes** | Root URL of the source repository (e.g., `https://github.com/user/repo`). |
-| `vcs` | **Yes** | Version control system (`git`, `hg`, `svn`, `bzr`, or `mod` for Go Module Proxy). |
-| `display` | No | Three space-separated URL templates for the `go-source` tag (home, directory, file). |
-| `subdir` | No | Optional subdirectory path inside the repository root containing the module (Go 1.25+). |
+| `vcs` | **Yes** | Version control system (`git`, `hg`, `svn`, `bzr`, `fossil`, or `mod` for Go Module Proxy). |
+| `display` | No | Three space-separated URL templates for the `go-source` tag (home, directory, file). Auto-populated when a matching provider registry is registered on `NewApp`. |
+| `subdir` | No | Explicit subdirectory path inside the repository root containing the module (Go 1.25+); never auto-inferred. |
 
 ### Historical Configuration Reference (`vanity.yaml`)
 

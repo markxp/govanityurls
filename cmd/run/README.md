@@ -114,5 +114,6 @@ Configure the following environment variables in your Cloud Run service settings
 | `CLOUD_TASKS_TARGET_URL` | Conditional | Required if `CLOUD_TASKS_QUEUE` is set. Target URL for `/_internal/registerRepo`. |
 | `CLOUD_TASKS_SERVICE_ACCOUNT` | Conditional | Required if `CLOUD_TASKS_QUEUE` is set. Service account email used by Cloud Tasks to mint OIDC tokens and verified on `/_internal/*`. |
 | `CLOUD_TASKS_OIDC_AUDIENCE` | No | Expected OIDC `aud` claim for `/_internal/*` (defaults to `CLOUD_TASKS_TARGET_URL`). |
+| `CSR_PROJECT_ID` | No | Optional GCP project ID enabling Cloud Source Repositories URL normalization and fallback resolution (skipped if unset; fails fast on invalid configuration). |
 
 Do not forget to allow emails or domains (authorization). Otherwise, no one can access the admin console, even if they authenticate themselves with correct OIDC token.

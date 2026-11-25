@@ -64,6 +64,23 @@ func newTestClient(t *testing.T, srv *fakeCloudTasksServer) *gcloudtasks.Client 
 	return client
 }
 
+func TestNewSubmitterValidation(t *testing.T) {
+	if _, err := NewSubmitter(nil, "q", "https://go.example.com/_internal/registerRepo", "sa"); err == nil {
+		t.Error("expected error when client is nil")
+	}
+
+	srv := &fakeCloudTasksServer{}
+	client := newTestClient(t, srv)
+	t.Cleanup(func() { _ = client.Close() })
+
+	if _, err := NewSubmitter(client, "  ", "https://go.example.com/_internal/registerRepo", "sa"); err == nil {
+		t.Error("expected error when queuePath is empty")
+	}
+	if _, err := NewSubmitter(client, "projects/p/locations/l/queues/q", " ", "sa"); err == nil {
+		t.Error("expected error when targetURL is empty")
+	}
+}
+
 func TestSubmitter_CreateTaskAndClose(t *testing.T) {
 	const queue = "projects/p/locations/asia-east1/queues/q"
 	const target = "https://go.example.com/_internal/registerRepo"
@@ -80,7 +97,10 @@ func TestSubmitter_CreateTaskAndClose(t *testing.T) {
 	t.Run("sets OIDC token with default targetURL audience", func(t *testing.T) {
 		srv := &fakeCloudTasksServer{}
 		client := newTestClient(t, srv)
-		sub := New(client, queue, target, sa, WithLogger(nil), nil)
+		sub, err := NewSubmitter(client, queue, target, sa, WithLogger(nil), nil)
+		if err != nil {
+			t.Fatalf("NewSubmitter: %v", err)
+		}
 
 		if err := sub.CreateTask(context.Background(), payload); err != nil {
 			t.Fatalf("CreateTask: %v", err)
@@ -126,7 +146,10 @@ func TestSubmitter_CreateTaskAndClose(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 
 		const customAud = "https://service-xyz-de.a.run.app"
-		sub := New(client, queue, target, sa, WithAudience(customAud))
+		sub, err := NewSubmitter(client, queue, target, sa, WithAudience(customAud))
+		if err != nil {
+			t.Fatalf("NewSubmitter: %v", err)
+		}
 		if err := sub.CreateTask(context.Background(), payload); err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}
@@ -141,7 +164,10 @@ func TestSubmitter_CreateTaskAndClose(t *testing.T) {
 		t.Cleanup(func() { _ = client.Close() })
 
 		logger := &mockLogger{}
-		sub := New(client, queue, target, "", WithLogger(logger))
+		sub, err := NewSubmitter(client, queue, target, "", WithLogger(logger))
+		if err != nil {
+			t.Fatalf("NewSubmitter: %v", err)
+		}
 		if err := sub.CreateTask(context.Background(), payload); err != nil {
 			t.Fatalf("CreateTask: %v", err)
 		}

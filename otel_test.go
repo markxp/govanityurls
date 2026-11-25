@@ -116,8 +116,12 @@ func TestOTELHandlerPropagation(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{
 			"/a/b": {Repo: "https://github.com/user/b", VCS: "git", Subdir: "b"},
 		}}
+		ghReg, err := github.NewRegistry()
+		if err != nil {
+			t.Fatalf("github.NewRegistry: %v", err)
+		}
 		tp := &recordingTracerProvider{}
-		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(&github.Registry{}))
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(ghReg))
 		mux := http.NewServeMux()
 		app.RegisterHandlers(mux, WithOTELOptions(otelhttp.WithTracerProvider(tp)))
 
@@ -203,8 +207,12 @@ func TestOTELHandlerPropagation(t *testing.T) {
 
 	t.Run("POST /_admin and POST /_internal/registerRepo set govanityurls.module.path", func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
+		ghReg, err := github.NewRegistry()
+		if err != nil {
+			t.Fatalf("github.NewRegistry: %v", err)
+		}
 		tp := &recordingTracerProvider{}
-		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(&github.Registry{}), WithTaskSubmitter(&stubTaskSubmitter{}))
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(ghReg), WithTaskSubmitter(&stubTaskSubmitter{}))
 
 		mux := http.NewServeMux()
 		app.RegisterHandlers(mux, WithOTELOptions(otelhttp.WithTracerProvider(tp)))

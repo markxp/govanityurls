@@ -1,26 +1,26 @@
+// Package registry defines the core interfaces for source-hosting metadata
+// normalization and fallback repository resolution.
 package registry
 
-import "context"
+import (
+	"context"
 
-// RepoChecker resolves a repository URL for a vanity path when no storage entry exists.
-type RepoChecker interface {
-	CheckRepo(ctx context.Context, name string) (string, error)
+	"github.com/markxp/govanityurls/storage"
+)
+
+// Registry matches a repository URL for a source-hosting provider and normalizes
+// or populates default VCS and go-source Display metadata on a RepoConfig.
+type Registry interface {
+	// Match reports whether repoURL belongs to this provider.
+	Match(repoURL string) bool
+
+	// Normalize validates and canonicalizes cfg.Repo and populates default
+	// cfg.VCS and cfg.Display (incorporating an explicit cfg.Subdir) when empty.
+	Normalize(cfg *storage.RepoConfig) error
 }
 
-// Registry defines VCS metadata defaults and go-source / go-import tag templates
-// for a source-hosting provider.
-type Registry interface {
-	// ServerName returns where the source code is stored, e.g. "github.com".
-	ServerName() string
-
-	// VCS returns the version control system used by the registry:
-	// "git", "hg", "svn", "bzr", "fossil", or "mod" (Go module proxy).
-	VCS() string
-
-	// Display returns three space-separated templates (`ui-home`, `ui-directory`, `ui-file`)
-	// for the `go-source` meta tag, supporting `{/dir}`, `{dir}`, `{file}`, and `{line}`.
-	Display(importPath, repo string) string
-
-	// Subdir returns the subdirectory of importPath within repo (Go 1.25+ go-import subdir).
-	Subdir(importPath, repo string) string
+// FallbackResolver resolves an unregistered module name directly into a
+// normalized *storage.RepoConfig (returning nil, nil when not found).
+type FallbackResolver interface {
+	Resolve(ctx context.Context, moduleName string) (*storage.RepoConfig, error)
 }

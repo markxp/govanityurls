@@ -8,14 +8,19 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	cloudfr "cloud.google.com/go/firestore"
 	"github.com/markxp/govanityurls"
 	"github.com/markxp/govanityurls/auth/iap"
+	"github.com/markxp/govanityurls/contrib/bitbucket"
+	"github.com/markxp/govanityurls/contrib/gcp/cloudsourcerepo"
+	firestorestore "github.com/markxp/govanityurls/contrib/gcp/firestore"
+	"github.com/markxp/govanityurls/contrib/github"
 	"github.com/markxp/govanityurls/internal/gcplog"
-	firestorestore "github.com/markxp/govanityurls/storage/firestore"
+	"github.com/markxp/govanityurls/registry"
 )
 
 func main() {
@@ -40,7 +45,23 @@ func main() {
 		os.Exit(1)
 	}
 
-	store := firestorestore.New(firestoreClient, collection)
+	store, err := firestorestore.NewStorage(firestoreClient, collection)
+	if err != nil {
+		slog.Error("Invalid Firestore storage configuration", slog.Any("error", err))
+		os.Exit(1)
+	}
+
+	ghReg, err := github.NewRegistry()
+	if err != nil {
+		slog.Error("Failed to initialize GitHub registry", slog.Any("error", err))
+		os.Exit(1)
+	}
+	bbReg, err := bitbucket.NewRegistry()
+	if err != nil {
+		slog.Error("Failed to initialize Bitbucket registry", slog.Any("error", err))
+		os.Exit(1)
+	}
+	registries := []registry.Registry{ghReg, bbReg}
 
 	vanityHost := os.Getenv("VANITY_HOST")
 	cacheMaxAgeSec := 300
@@ -55,12 +76,24 @@ func main() {
 		slog.Warn("IAP_AUDIENCE environment variable is not set; all IAP-protected requests will fail validation")
 	}
 
-	app := govanityurls.NewApp(
-		store,
+	appOpts := []govanityurls.AppOption{
 		govanityurls.WithHost(vanityHost),
 		govanityurls.WithCacheMaxAge(cacheMaxAgeSec),
 		govanityurls.WithLogger(logger),
-	)
+	}
+
+	if csrProjectID := strings.TrimSpace(os.Getenv("CSR_PROJECT_ID")); csrProjectID != "" {
+		csrReg, err := cloudsourcerepo.NewRegistry(ctx, csrProjectID)
+		if err != nil {
+			slog.Error("Failed to initialize Cloud Source Repositories registry", slog.Any("error", err))
+			os.Exit(1)
+		}
+		registries = append(registries, csrReg)
+		appOpts = append(appOpts, govanityurls.WithFallback(csrReg))
+	}
+	appOpts = append(appOpts, govanityurls.WithRegistries(registries...))
+
+	app := govanityurls.NewApp(store, appOpts...)
 
 	mux := http.NewServeMux()
 	iapMiddleware := iap.New(iapAudience, iap.WithLogger(logger))

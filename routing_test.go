@@ -27,11 +27,15 @@ func TestRegisterHandlers(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{
 			"/pub": {Repo: "https://github.com/example/pub", VCS: "git"},
 		}}
+		ghReg, err := github.NewRegistry()
+		if err != nil {
+			t.Fatalf("github.NewRegistry: %v", err)
+		}
 		app := NewApp(
 			store,
 			WithHost("example.com"),
 			WithCacheMaxAge(300),
-			WithRegistries(&github.Registry{}),
+			WithRegistries(ghReg),
 			WithTaskSubmitter(&stubTaskSubmitter{}),
 		)
 
@@ -88,11 +92,15 @@ func TestRegisterHandlers(t *testing.T) {
 
 	t.Run("WithPrivateMiddleware covers both admin and internal routes", func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
+		ghReg, err := github.NewRegistry()
+		if err != nil {
+			t.Fatalf("github.NewRegistry: %v", err)
+		}
 		app := NewApp(
 			store,
 			WithHost("example.com"),
 			WithCacheMaxAge(300),
-			WithRegistries(&github.Registry{}),
+			WithRegistries(ghReg),
 			WithTaskSubmitter(&stubTaskSubmitter{}),
 		)
 

@@ -1,7 +1,9 @@
+// Package firestore provides a [storage.Storage] implementation backed by Google Cloud Firestore.
 package firestore
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -17,7 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var tracer = otel.Tracer("github.com/markxp/govanityurls/storage/firestore")
+var tracer = otel.Tracer("github.com/markxp/govanityurls/contrib/gcp/firestore")
 
 var _ storage.Storage = (*store)(nil)
 
@@ -26,12 +28,20 @@ type store struct {
 	collection string
 }
 
-// New creates a Google Cloud Firestore-backed storage.Storage for the given collection.
-func New(client *cloudfr.Client, collection string) storage.Storage {
+// NewStorage creates a Google Cloud Firestore-backed [storage.Storage] for collection.
+// It returns an error if client is nil or collection is empty.
+func NewStorage(client *cloudfr.Client, collection string) (storage.Storage, error) {
+	if client == nil {
+		return nil, errors.New("firestore: client must not be nil")
+	}
+	collection = strings.TrimSpace(collection)
+	if collection == "" {
+		return nil, errors.New("firestore: collection must not be empty")
+	}
 	return &store{
 		client:     client,
 		collection: collection,
-	}
+	}, nil
 }
 
 func (s *store) Get(ctx context.Context, path string) (*storage.RepoConfig, error) {

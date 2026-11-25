@@ -51,3 +51,4 @@ The services are configured using environment variables in the `app.yaml` files 
 | `VANITY_HOST` | No | Overrides the host name in generated import tags. |
 | `CACHE_MAX_AGE` | No | `Cache-Control` header max-age in seconds (defaults to `300`). |
 | `IAP_AUDIENCE` | **Yes (Protected)** | Audience string used to validate Google Identity-Aware Proxy (IAP) JWT tokens. |
+| `CSR_PROJECT_ID` | No | Optional GCP project ID enabling Cloud Source Repositories URL normalization and fallback resolution (skipped if unset; fails fast on invalid configuration). |

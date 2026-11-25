@@ -18,9 +18,13 @@ import (
 	"github.com/markxp/govanityurls"
 	oo "github.com/markxp/govanityurls/auth/oauth2"
 	"github.com/markxp/govanityurls/auth/oidc"
-	"github.com/markxp/govanityurls/contrib/cloudtasks"
+	"github.com/markxp/govanityurls/contrib/bitbucket"
+	"github.com/markxp/govanityurls/contrib/gcp/cloudsourcerepo"
+	"github.com/markxp/govanityurls/contrib/gcp/cloudtasks"
+	firestorestore "github.com/markxp/govanityurls/contrib/gcp/firestore"
+	"github.com/markxp/govanityurls/contrib/github"
 	"github.com/markxp/govanityurls/internal/gcplog"
-	firestorestore "github.com/markxp/govanityurls/storage/firestore"
+	"github.com/markxp/govanityurls/registry"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
@@ -47,7 +51,23 @@ func main() {
 		os.Exit(1)
 	}
 
-	store := firestorestore.New(firestoreClient, collection)
+	store, err := firestorestore.NewStorage(firestoreClient, collection)
+	if err != nil {
+		slog.Error("Invalid Firestore storage configuration", slog.Any("error", err))
+		os.Exit(1)
+	}
+
+	ghReg, err := github.NewRegistry()
+	if err != nil {
+		slog.Error("Failed to initialize GitHub registry", slog.Any("error", err))
+		os.Exit(1)
+	}
+	bbReg, err := bitbucket.NewRegistry()
+	if err != nil {
+		slog.Error("Failed to initialize Bitbucket registry", slog.Any("error", err))
+		os.Exit(1)
+	}
+	registries := []registry.Registry{ghReg, bbReg}
 
 	vanityHost := os.Getenv("VANITY_HOST")
 	cacheMaxAgeSec := 300
@@ -112,6 +132,17 @@ func main() {
 		govanityurls.WithLogger(logger),
 	}
 
+	if csrProjectID := strings.TrimSpace(os.Getenv("CSR_PROJECT_ID")); csrProjectID != "" {
+		csrReg, err := cloudsourcerepo.NewRegistry(ctx, csrProjectID)
+		if err != nil {
+			slog.Error("Failed to initialize Cloud Source Repositories registry", slog.Any("error", err))
+			os.Exit(1)
+		}
+		registries = append(registries, csrReg)
+		appOpts = append(appOpts, govanityurls.WithFallback(csrReg))
+	}
+	appOpts = append(appOpts, govanityurls.WithRegistries(registries...))
+
 	var internalMiddleware govanityurls.Middleware
 	if queuePath := strings.TrimSpace(os.Getenv("CLOUD_TASKS_QUEUE")); queuePath != "" {
 		targetURL := strings.TrimSpace(os.Getenv("CLOUD_TASKS_TARGET_URL"))
@@ -130,7 +161,7 @@ func main() {
 			slog.Error("Failed to initialize Cloud Tasks client", slog.Any("error", err))
 			os.Exit(1)
 		}
-		submitter := cloudtasks.New(
+		submitter, err := cloudtasks.NewSubmitter(
 			tasksClient,
 			queuePath,
 			targetURL,
@@ -138,6 +169,10 @@ func main() {
 			cloudtasks.WithAudience(audience),
 			cloudtasks.WithLogger(logger),
 		)
+		if err != nil {
+			slog.Error("Invalid Cloud Tasks submitter configuration", slog.Any("error", err))
+			os.Exit(1)
+		}
 		appOpts = append(appOpts, govanityurls.WithTaskSubmitter(submitter))
 		internalMiddleware = oidc.New(audience, []string{taskSA}, oidc.WithLogger(logger))
 	}

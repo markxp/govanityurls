@@ -3,122 +3,113 @@ package github
 import (
 	"regexp"
 	"testing"
+
+	"github.com/markxp/govanityurls/storage"
 )
 
 var vcsRe = regexp.MustCompile(`^(git|hg|svn|bzr|fossil|mod)$`)
 
-func TestGithubRegistry(t *testing.T) {
+func TestNewRegistryValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []Option
+	}{
+		{name: "empty branch", opts: []Option{WithBranch("")}},
+		{name: "branch with space", opts: []Option{WithBranch("bad branch")}},
+		{name: "unsupported vcs", opts: []Option{WithVCS("svn")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewRegistry(tc.opts...); err == nil {
+				t.Errorf("expected error for %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestRegistry_MatchAndNormalize(t *testing.T) {
 	tests := []struct {
 		name       string
-		branch     string
-		defaultVCS string
-		importPath string
-		repoURL    string
-		wantServer string
+		opts       []Option
+		cfg        *storage.RepoConfig
+		wantRepo   string
 		wantVCS    string
 		wantDisp   string
 		wantSubdir string
+		wantErr    bool
 	}{
 		{
-			name:       "default branch",
-			importPath: "vanity.com/my-repo",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "",
+			name:     "default branch and git",
+			cfg:      &storage.RepoConfig{Repo: "https://github.com/user/my-repo"},
+			wantRepo: "https://github.com/user/my-repo",
+			wantVCS:  "git",
+			wantDisp: "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
 		},
 		{
-			name:       "hg vcs",
-			defaultVCS: "hg",
-			importPath: "vanity.com/my-repo",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
-			wantVCS:    "hg",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "",
+			name:     "custom branch and hg vcs",
+			opts:     []Option{WithBranch("dev"), WithVCS("hg")},
+			cfg:      &storage.RepoConfig{Repo: "https://github.com/user/my-repo"},
+			wantRepo: "https://github.com/user/my-repo",
+			wantVCS:  "hg",
+			wantDisp: "https://github.com/user/my-repo https://github.com/user/my-repo/tree/dev{/dir} https://github.com/user/my-repo/blob/dev{/dir}/{file}#L{line}",
 		},
 		{
-			name:       "custom branch",
-			branch:     "dev",
-			importPath: "vanity.com/my-repo",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/dev{/dir} https://github.com/user/my-repo/blob/dev{/dir}/{file}#L{line}",
-			wantSubdir: "",
+			name:     "strips .git suffix and trailing slash",
+			cfg:      &storage.RepoConfig{Repo: "https://github.com/user/my-repo.git/"},
+			wantRepo: "https://github.com/user/my-repo",
+			wantVCS:  "git",
+			wantDisp: "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
 		},
 		{
-			name:       "with subdirectory",
-			importPath: "vanity.com/my-repo/pkg/util",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
+			name:       "explicit Subdir updates Display without inferring empty Subdir",
+			cfg:        &storage.RepoConfig{Repo: "https://github.com/user/my-repo", Subdir: "pkg/util"},
+			wantRepo:   "https://github.com/user/my-repo",
 			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
+			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main/pkg/util{/dir} https://github.com/user/my-repo/blob/main/pkg/util{/dir}/{file}#L{line}",
 			wantSubdir: "pkg/util",
 		},
 		{
-			name:       "mismatched repo name",
-			importPath: "vanity.com/other-repo/pkg",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "",
+			name:    "missing repo name segment",
+			cfg:     &storage.RepoConfig{Repo: "https://github.com/only-user"},
+			wantErr: true,
 		},
 		{
-			name:       "with subdirectory and .git suffix in repoURL",
-			importPath: "vanity.com/my-repo/pkg/util",
-			repoURL:    "https://github.com/user/my-repo.git",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo.git https://github.com/user/my-repo.git/tree/main{/dir} https://github.com/user/my-repo.git/blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "pkg/util",
-		},
-		{
-			name:       "with subdirectory and trailing slash in repoURL",
-			importPath: "vanity.com/my-repo/pkg/util",
-			repoURL:    "https://github.com/user/my-repo/",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo/ https://github.com/user/my-repo//tree/main{/dir} https://github.com/user/my-repo//blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "pkg/util",
-		},
-		{
-			name:       "partial segment mismatch",
-			importPath: "vanity.com/my-repo-special/pkg",
-			repoURL:    "https://github.com/user/my-repo",
-			wantServer: "github.com",
-			wantVCS:    "git",
-			wantDisp:   "https://github.com/user/my-repo https://github.com/user/my-repo/tree/main{/dir} https://github.com/user/my-repo/blob/main{/dir}/{file}#L{line}",
-			wantSubdir: "",
+			name:    "extra path segments rejected",
+			cfg:     &storage.RepoConfig{Repo: "https://github.com/user/my-repo/tree/main"},
+			wantErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &Registry{
-				Branch:     tt.branch,
-				DefaultVCS: tt.defaultVCS,
+			r, err := NewRegistry(tt.opts...)
+			if err != nil {
+				t.Fatalf("NewRegistry: %v", err)
 			}
 
-			if got := r.ServerName(); got != tt.wantServer {
-				t.Errorf("ServerName() = %q, want %q", got, tt.wantServer)
+			if !r.Match(tt.cfg.Repo) {
+				t.Errorf("Match(%q) = false, want true", tt.cfg.Repo)
 			}
 
-			if got := r.VCS(); got != tt.wantVCS {
-				t.Errorf("VCS() = %q, want %q", got, tt.wantVCS)
+			err = r.Normalize(tt.cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Normalize() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if !vcsRe.MatchString(r.VCS()) {
-				t.Errorf("VCS() = %q is not a valid VCS value", r.VCS())
-			}
-
-			if got := r.Display(tt.importPath, tt.repoURL); got != tt.wantDisp {
-				t.Errorf("Display() = %q, want %q", got, tt.wantDisp)
+			if tt.wantErr {
+				return
 			}
 
-			if got := r.Subdir(tt.importPath, tt.repoURL); got != tt.wantSubdir {
-				t.Errorf("Subdir() = %q, want %q", got, tt.wantSubdir)
+			if tt.cfg.Repo != tt.wantRepo {
+				t.Errorf("Repo = %q, want %q", tt.cfg.Repo, tt.wantRepo)
+			}
+			if tt.cfg.VCS != tt.wantVCS || !vcsRe.MatchString(tt.cfg.VCS) {
+				t.Errorf("VCS = %q, want %q", tt.cfg.VCS, tt.wantVCS)
+			}
+			if tt.cfg.Display != tt.wantDisp {
+				t.Errorf("Display = %q, want %q", tt.cfg.Display, tt.wantDisp)
+			}
+			if tt.cfg.Subdir != tt.wantSubdir {
+				t.Errorf("Subdir = %q, want %q", tt.cfg.Subdir, tt.wantSubdir)
 			}
 		})
 	}

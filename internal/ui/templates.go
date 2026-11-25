@@ -430,7 +430,7 @@ var registerRepoTmpl = template.Must(template.New("registerRepo").Parse(`<!DOCTY
                 <li><strong>GitHub:</strong> <code>https://github.com/&lt;user&gt;/&lt;repo&gt; https://github.com/&lt;user&gt;/&lt;repo&gt;/tree/main{/dir} https://github.com/&lt;user&gt;/&lt;repo&gt;/blob/main{/dir}/{file}#L{line}</code></li>
                 <li><strong>GitLab:</strong> <code>https://gitlab.com/&lt;user&gt;/&lt;repo&gt; https://gitlab.com/&lt;user&gt;/&lt;repo&gt;/-/tree/main{/dir} https://gitlab.com/&lt;user&gt;/&lt;repo&gt;/-/blob/main{/dir}/{file}#L{line}</code></li>
                 <li><strong>Bitbucket:</strong> <code>https://bitbucket.org/&lt;user&gt;/&lt;repo&gt; https://bitbucket.org/&lt;user&gt;/&lt;repo&gt;/src/main{/dir} https://bitbucket.org/&lt;user&gt;/&lt;repo&gt;/src/main{/dir}/{file}#lines-{line}</code></li>
-                <li><strong>Cloud Source Repositories:</strong> <code>https://source.cloud.google.com/p/&lt;project&gt;/r/&lt;repo&gt; https://source.cloud.google.com/p/&lt;project&gt;/r/&lt;repo&gt;/+/main:{dir} https://source.cloud.google.com/p/&lt;project&gt;/r/&lt;repo&gt;/+/main:{dir}/{file}#L{line}</code></li>
+                <li><strong>Cloud Source Repositories:</strong> <code>https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt; https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt;/+/main:{dir} https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt;/+/main:{dir}/{file}#L{line}</code></li>
             </ul>
         </div>
     </div>

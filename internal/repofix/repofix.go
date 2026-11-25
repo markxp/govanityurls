@@ -6,65 +6,74 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
 )
 
 var (
-	repoRe = regexp.MustCompile(`^https://.*$`)
+	repoRe = regexp.MustCompile(`^https://\S+$`)
 	vcsRe  = regexp.MustCompile(`^(git|hg|svn|bzr|fossil|mod)$`)
 )
 
-// Fixer matches import hostnames with registries to complete and validate repository configurations.
+// Fixer matches repository URLs against registered providers to normalize and
+// validate repository configurations before persistence.
 type Fixer struct {
-	registries map[string]registry.Registry
+	registries []registry.Registry
 }
 
 // New creates a Fixer pre-populated with any non-nil registries.
 func New(registries ...registry.Registry) *Fixer {
-	f := &Fixer{
-		registries: make(map[string]registry.Registry, len(registries)),
-	}
+	f := &Fixer{}
 	for _, r := range registries {
 		f.Add(r)
 	}
 	return f
 }
 
-// Add registers a non-nil Registry on the Fixer keyed by its ServerName.
+// Add appends a non-nil Registry to the Fixer.
 func (f *Fixer) Add(reg registry.Registry) {
 	if reg == nil {
 		return
 	}
-	if f.registries == nil {
-		f.registries = make(map[string]registry.Registry)
-	}
-	f.registries[reg.ServerName()] = reg
+	f.registries = append(f.registries, reg)
 }
 
-// Fix applies matching registry defaults to missing fields in config and validates the result.
-func (f *Fixer) Fix(importPath string, config *storage.RepoConfig) (*storage.RepoConfig, error) {
+// Fix normalizes config using the first matching Registry (if any) and validates
+// all required repository fields. Subdir is never inferred automatically; only an
+// explicit non-empty Subdir is trimmed and validated.
+func (f *Fixer) Fix(config *storage.RepoConfig) (*storage.RepoConfig, error) {
 	if config == nil {
 		return nil, errors.New("repo config is required")
 	}
+
+	config.Repo = strings.TrimSpace(config.Repo)
+	config.VCS = strings.TrimSpace(config.VCS)
+	config.Display = strings.TrimSpace(config.Display)
+	config.Subdir = strings.Trim(strings.TrimSpace(config.Subdir), "/")
+
 	if config.Repo == "" {
 		return config, errors.New("repo is required")
 	}
+	if err := validateSubdir(config.Subdir); err != nil {
+		return config, err
+	}
+
 	u, err := url.Parse(config.Repo)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return config, fmt.Errorf("invalid repo URL: %w", err)
 	}
+	if u.Scheme != "https" {
+		return config, errors.New(`"repo" is where the source code is stored, e.g. "https://github.com/user/code"`)
+	}
 
-	if reg, ok := f.registries[u.Host]; ok {
-		if config.VCS == "" {
-			config.VCS = reg.VCS()
-		}
-		if config.Display == "" {
-			config.Display = reg.Display(importPath, config.Repo)
-		}
-		if config.Subdir == "" {
-			config.Subdir = reg.Subdir(importPath, config.Repo)
+	for _, reg := range f.registries {
+		if reg.Match(config.Repo) {
+			if err := reg.Normalize(config); err != nil {
+				return config, err
+			}
+			break
 		}
 	}
 
@@ -92,25 +101,20 @@ func (f *Fixer) Fix(importPath string, config *storage.RepoConfig) (*storage.Rep
 	return config, nil
 }
 
-// ExtractSubdir extracts the subdirectory of the import path based on the repo URL.
-// It trims trailing slashes and any ".git" suffix from repo, locates the matching
-// repository name segment inside importPath, and returns all trailing segments.
-func ExtractSubdir(importPath, repo string) string {
-	repo = strings.TrimSuffix(repo, "/")
-	parts := strings.Split(repo, "/")
-	if len(parts) < 1 {
-		return ""
+func validateSubdir(subdir string) error {
+	if subdir == "" {
+		return nil
 	}
-	repoName := strings.TrimSuffix(parts[len(parts)-1], ".git")
-
-	importParts := strings.Split(importPath, "/")
-	for i, part := range importParts {
-		if part == repoName {
-			if i+1 < len(importParts) {
-				return strings.Join(importParts[i+1:], "/")
-			}
-			return ""
+	if strings.ContainsFunc(subdir, unicode.IsSpace) {
+		return errors.New("subdir must not contain whitespace")
+	}
+	if strings.Contains(subdir, `\`) {
+		return errors.New(`subdir must use forward slashes ('/') instead of backslashes`)
+	}
+	for _, seg := range strings.Split(subdir, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return errors.New("subdir must not contain empty, '.', or '..' path segments")
 		}
 	}
-	return ""
+	return nil
 }

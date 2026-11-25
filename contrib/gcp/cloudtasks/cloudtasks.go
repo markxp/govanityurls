@@ -1,10 +1,13 @@
+// Package cloudtasks provides a [govanityurls.TaskSubmitter] implementation backed by Google Cloud Tasks.
 package cloudtasks
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	gcloudtasks "cloud.google.com/go/cloudtasks/apiv2"
 	taskspb "cloud.google.com/go/cloudtasks/apiv2/cloudtaskspb"
@@ -22,14 +25,14 @@ type submitter struct {
 
 var _ govanityurls.TaskSubmitter = (*submitter)(nil)
 
-// Option configures a Cloud Tasks TaskSubmitter.
+// Option configures a Cloud Tasks [govanityurls.TaskSubmitter].
 type Option func(*submitter)
 
 // WithAudience overrides the OIDC token audience stamped on enqueued Cloud Tasks HTTP requests.
 // Defaults to targetURL when omitted or empty.
 func WithAudience(audience string) Option {
 	return func(s *submitter) {
-		s.audience = audience
+		s.audience = strings.TrimSpace(audience)
 	}
 }
 
@@ -42,13 +45,26 @@ func WithLogger(logger govanityurls.AttrLogger) Option {
 	}
 }
 
-// New creates a govanityurls.TaskSubmitter backed by Google Cloud Tasks.
-func New(client *gcloudtasks.Client, queuePath, targetURL, serviceAccountEmail string, opts ...Option) govanityurls.TaskSubmitter {
+// NewSubmitter creates a [govanityurls.TaskSubmitter] backed by Google Cloud Tasks.
+// It returns an error if client is nil, queuePath is empty, or targetURL is empty.
+func NewSubmitter(client *gcloudtasks.Client, queuePath, targetURL, serviceAccountEmail string, opts ...Option) (govanityurls.TaskSubmitter, error) {
+	if client == nil {
+		return nil, errors.New("cloudtasks: client must not be nil")
+	}
+	queuePath = strings.TrimSpace(queuePath)
+	if queuePath == "" {
+		return nil, errors.New("cloudtasks: queuePath must not be empty")
+	}
+	targetURL = strings.TrimSpace(targetURL)
+	if targetURL == "" {
+		return nil, errors.New("cloudtasks: targetURL must not be empty")
+	}
+
 	s := &submitter{
 		client:              client,
 		queuePath:           queuePath,
 		targetURL:           targetURL,
-		serviceAccountEmail: serviceAccountEmail,
+		serviceAccountEmail: strings.TrimSpace(serviceAccountEmail),
 		logger:              slog.Default(),
 	}
 	for _, opt := range opts {
@@ -56,7 +72,7 @@ func New(client *gcloudtasks.Client, queuePath, targetURL, serviceAccountEmail s
 			opt(s)
 		}
 	}
-	return s
+	return s, nil
 }
 
 func (s *submitter) CreateTask(ctx context.Context, payload *govanityurls.WriteConfigPayload) error {

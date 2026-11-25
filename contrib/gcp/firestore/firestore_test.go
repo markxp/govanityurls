@@ -1,6 +1,22 @@
 package firestore
 
-import "testing"
+import (
+	"testing"
+
+	cloudfr "cloud.google.com/go/firestore"
+)
+
+func TestNewStorageValidation(t *testing.T) {
+	if _, err := NewStorage(nil, "vanity_urls"); err == nil {
+		t.Error("expected error when client is nil")
+	}
+	if _, err := NewStorage(&cloudfr.Client{}, ""); err == nil {
+		t.Error("expected error when collection is empty")
+	}
+	if _, err := NewStorage(&cloudfr.Client{}, "   "); err == nil {
+		t.Error("expected error when collection is whitespace")
+	}
+}
 
 func TestEncodeDecodePathRoundTrip(t *testing.T) {
 	tests := []struct {

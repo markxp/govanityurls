@@ -1,19 +1,34 @@
 package repofix
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/markxp/govanityurls/storage"
 )
 
-type mockRegistry struct{}
-
-func (r *mockRegistry) ServerName() string { return "example.com" }
-func (r *mockRegistry) VCS() string        { return "git" }
-func (r *mockRegistry) Display(importPath, repo string) string {
-	return "https://example.com/user/repo https://example.com/user/repo{/dir} https://example.com/user/repo{/dir}/{file}#{line}"
+type mockRegistry struct {
+	err error
 }
-func (r *mockRegistry) Subdir(importPath, repo string) string { return "mock" }
+
+func (r *mockRegistry) Match(repoURL string) bool {
+	return strings.HasPrefix(repoURL, "https://example.com/")
+}
+
+func (r *mockRegistry) Normalize(cfg *storage.RepoConfig) error {
+	if r.err != nil {
+		return r.err
+	}
+	cfg.Repo = strings.TrimSuffix(cfg.Repo, ".git")
+	if cfg.VCS == "" {
+		cfg.VCS = "git"
+	}
+	if cfg.Display == "" {
+		cfg.Display = "https://example.com/user/repo https://example.com/user/repo{/dir} https://example.com/user/repo{/dir}/{file}#{line}"
+	}
+	return nil
+}
 
 func TestFixer_VCSValidation(t *testing.T) {
 	tests := []struct {
@@ -35,11 +50,11 @@ func TestFixer_VCSValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			fixer := New()
 			config := &storage.RepoConfig{
-				Repo:    "https://example.com/repo",
+				Repo:    "https://other.example/repo",
 				VCS:     tt.vcs,
 				Display: "home dir file",
 			}
-			_, err := fixer.Fix("example.com/repo", config)
+			_, err := fixer.Fix(config)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Fix() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -51,23 +66,49 @@ func TestFixer_VCSValidation(t *testing.T) {
 	}
 }
 
-func TestFixer_AutoPopulateAndErrors(t *testing.T) {
-	t.Run("auto-populates missing fields from matching registry", func(t *testing.T) {
+func TestFixer_NormalizeAndValidation(t *testing.T) {
+	t.Run("normalizes via matching registry and never infers Subdir", func(t *testing.T) {
 		fixer := New(nil, &mockRegistry{})
-		cfg, err := fixer.Fix("vanity.example.com/repo", &storage.RepoConfig{
-			Repo: "https://example.com/user/repo",
+		cfg, err := fixer.Fix(&storage.RepoConfig{
+			Repo: "  https://example.com/user/repo.git  ",
 		})
 		if err != nil {
 			t.Fatalf("Fix() error = %v", err)
 		}
+		if cfg.Repo != "https://example.com/user/repo" {
+			t.Errorf("Repo = %q, want trimmed URL without .git", cfg.Repo)
+		}
 		if cfg.VCS != "git" {
 			t.Errorf("VCS = %q, want git", cfg.VCS)
 		}
-		if cfg.Subdir != "mock" {
-			t.Errorf("Subdir = %q, want mock", cfg.Subdir)
+		if cfg.Subdir != "" {
+			t.Errorf("Subdir = %q, want empty (never auto-inferred)", cfg.Subdir)
 		}
 		if cfg.Display == "" {
 			t.Error("expected Display to be populated")
+		}
+	})
+
+	t.Run("preserves and cleans explicit Subdir", func(t *testing.T) {
+		fixer := New(&mockRegistry{})
+		cfg, err := fixer.Fix(&storage.RepoConfig{
+			Repo:   "https://example.com/user/repo",
+			Subdir: " /pkg/sub/ ",
+		})
+		if err != nil {
+			t.Fatalf("Fix() error = %v", err)
+		}
+		if cfg.Subdir != "pkg/sub" {
+			t.Errorf("Subdir = %q, want pkg/sub", cfg.Subdir)
+		}
+	})
+
+	t.Run("propagates Normalize error", func(t *testing.T) {
+		wantErr := errors.New("bad provider config")
+		fixer := New(&mockRegistry{err: wantErr})
+		_, err := fixer.Fix(&storage.RepoConfig{Repo: "https://example.com/user/repo"})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Fix() error = %v, want %v", err, wantErr)
 		}
 	})
 
@@ -80,35 +121,22 @@ func TestFixer_AutoPopulateAndErrors(t *testing.T) {
 			{name: "nil config", cfg: nil},
 			{name: "empty repo", cfg: &storage.RepoConfig{}},
 			{name: "invalid URL", cfg: &storage.RepoConfig{Repo: "not-a-url"}},
-			{name: "non-https repo", cfg: &storage.RepoConfig{Repo: "http://example.com/repo", VCS: "git", Display: "a b c"}},
-			{name: "missing display", cfg: &storage.RepoConfig{Repo: "https://example.com/repo", VCS: "git"}},
-			{name: "display fewer than 3 fields", cfg: &storage.RepoConfig{Repo: "https://example.com/repo", VCS: "git", Display: "home dir"}},
+			{name: "non-https repo", cfg: &storage.RepoConfig{Repo: "http://other.example/repo", VCS: "git", Display: "a b c"}},
+			{name: "repo with whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/my repo", VCS: "git", Display: "a b c"}},
+			{name: "missing display", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git"}},
+			{name: "display fewer than 3 fields", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "home dir"}},
+			{name: "subdir parent traversal", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "../evil"}},
+			{name: "subdir dot segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "pkg/."}},
+			{name: "subdir whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a b"}},
+			{name: "subdir empty segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a//b"}},
+			{name: "subdir backslash", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: `a\b`}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := fixer.Fix("example.com/repo", tc.cfg); err == nil {
+				if _, err := fixer.Fix(tc.cfg); err == nil {
 					t.Errorf("expected error for %s, got nil", tc.name)
 				}
 			})
 		}
 	})
-}
-
-func TestExtractSubdir(t *testing.T) {
-	tests := []struct {
-		importPath string
-		repo       string
-		want       string
-	}{
-		{"vanity.com/my-repo/pkg/util", "https://github.com/user/my-repo", "pkg/util"},
-		{"vanity.com/my-repo/pkg/util", "https://github.com/user/my-repo.git", "pkg/util"},
-		{"vanity.com/my-repo/pkg/util", "https://github.com/user/my-repo/", "pkg/util"},
-		{"vanity.com/my-repo", "https://github.com/user/my-repo", ""},
-		{"vanity.com/my-repo-special/pkg", "https://github.com/user/my-repo", ""},
-	}
-	for _, tt := range tests {
-		if got := ExtractSubdir(tt.importPath, tt.repo); got != tt.want {
-			t.Errorf("ExtractSubdir(%q, %q) = %q, want %q", tt.importPath, tt.repo, got, tt.want)
-		}
-	}
 }
