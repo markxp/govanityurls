@@ -132,18 +132,14 @@ if err != nil {
 }
 csrRegistry := &cloudsourcerepo.Registry{Branch: "main"}
 
-fallback := &govanityurls.FallbackConfig{
-    RepoChecker: csrChecker,
-    Registry:    csrRegistry,
-}
 app := govanityurls.NewApp(
-    vanityHost,
-    cacheMaxAgeSec,
     store,
-    fallback,
-    []registry.Registry{&github.GithubRegistry{}, &bitbucket.Registry{}},
-    asyncCfg,
-    logger,
+    govanityurls.WithHost(vanityHost),
+    govanityurls.WithCacheMaxAge(cacheMaxAgeSec),
+    govanityurls.WithFallback(csrChecker, csrRegistry),
+    govanityurls.WithRegistries(&github.Registry{}, &bitbucket.Registry{}),
+    govanityurls.WithTaskSubmitter(submitter),
+    govanityurls.WithLogger(logger),
 )
 ```
 

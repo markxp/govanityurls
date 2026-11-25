@@ -21,88 +21,61 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/markxp/govanityurls/internal/repofix"
+	"github.com/markxp/govanityurls/internal/ui"
 	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 )
 
-// FallbackConfig configures a fallback repository check registry.
-type FallbackConfig struct {
-	RepoChecker registry.RepoChecker
-	Registry    registry.Registry
+type fallbackConfig struct {
+	checker  registry.RepoChecker
+	registry registry.Registry
 }
 
-// AsyncRegisterConfig configures the task client and service account for asynchronous repository registration.
-type AsyncRegisterConfig struct {
-	TaskClient               TaskSubmitter
-	TaskClientServiceAccount string
-}
-
-// App represents the main application instance.
+// App represents a configured Go vanity URL HTTP application.
 type App struct {
-	host        string
-	cacheMaxAge int
-	storage     storage.Storage
-
-	// registries
-	fallback *FallbackConfig
-	fixer    registry.RepoConfigFixer
-
-	// optional tools
-	asyncCfg *AsyncRegisterConfig
-	logger   AttrLogger
+	host          string
+	cacheMaxAge   int
+	storage       storage.Storage
+	fallback      *fallbackConfig
+	fixer         *repofix.Fixer
+	taskSubmitter TaskSubmitter
+	logger        AttrLogger
 }
 
-// NewApp creates a new App which responds to Go's import meta tags.
-// The host parameter specifies the host name to use in the import meta tags.
-// The cacheMaxAge parameter specifies the amount of time in seconds to cache package pages.
-// The store parameter is the storage backend used to retrieve and store repository configurations.
-// The fallback parameter specifies an optional fallback registry checker.
-// The registries parameter is a slice of registries used to fix repository configurations.
-// The asyncCfg parameter specifies optional configuration for asynchronous registration.
-// The logger parameter specifies the AttrLogger (e.g., *slog.Logger) to use.
-func NewApp(host string, cacheMaxAge int, store storage.Storage, fallback *FallbackConfig, registries []registry.Registry, asyncCfg *AsyncRegisterConfig, logger AttrLogger) *App {
-	// filter in default values for default config
-	if cacheMaxAge <= 0 {
-		cacheMaxAge = 300 // Default 5 minutes
+// NewApp creates a new App backed by store and configured via functional AppOptions.
+// It panics if store is nil.
+func NewApp(store storage.Storage, opts ...AppOption) *App {
+	if store == nil {
+		panic("govanityurls: NewApp requires a non-nil storage.Storage")
 	}
 
 	app := &App{
-		host:        host,
-		cacheMaxAge: cacheMaxAge,
+		cacheMaxAge: 300,
 		storage:     store,
-		fixer:       make(registry.RepoConfigFixer),
+		fixer:       repofix.New(),
+		logger:      slog.Default(),
 	}
 
-	if fallback != nil {
-		app.fallback = fallback
-		app.fixer.Add(fallback.Registry)
-	}
-	for _, r := range registries {
-		app.fixer.Add(r)
-	}
-
-	if logger == nil {
-		logger = slog.Default()
-	}
-	app.logger = logger
-
-	if asyncCfg != nil {
-		app.asyncCfg = asyncCfg
+	for _, opt := range opts {
+		if opt != nil {
+			opt(app)
+		}
 	}
 
 	return app
 }
 
-// RegisterShutdownFunc registers the shutdown operations (e.g., closing storage) to the HTTP server.
+// RegisterShutdownFunc registers storage and task-submitter cleanup on HTTP server shutdown.
 func (app *App) RegisterShutdownFunc(s *http.Server) {
 	s.RegisterOnShutdown(func() {
 		if err := app.storage.Close(context.TODO()); err != nil {
 			app.logger.LogAttrs(context.TODO(), slog.LevelError, "Failed to close storage", slog.Any("error", err))
 		}
-		if app.asyncCfg != nil && app.asyncCfg.TaskClient != nil {
-			if err := app.asyncCfg.TaskClient.Close(context.TODO()); err != nil {
+		if app.taskSubmitter != nil {
+			if err := app.taskSubmitter.Close(context.TODO()); err != nil {
 				app.logger.LogAttrs(context.TODO(), slog.LevelError, "Failed to close task client", slog.Any("error", err))
 			}
 		}
@@ -119,10 +92,7 @@ func (app *App) getIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	if err := indexTmpl.Execute(w, struct {
-		Host  string
-		Paths []string
-	}{
+	if err := ui.RenderIndex(w, ui.IndexData{
 		Host:  host,
 		Paths: paths,
 	}); err != nil {
@@ -130,14 +100,6 @@ func (app *App) getIndex(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// getRepo returns an HTML web page to a human or the `go-get` tool.
-//
-// The strategy for finding a Go module is digging upward recursively to find a `go.mod` file.
-// If a request has a URL path = `/a/b/c`, it will:
-//
-//  1. Try to find `a` as the repo name and also the root of `go.mod`, `/b/c` as the sub-package path in the same module.
-//
-// In this scenario, /a/b/c should return the `go-import` tag pointing to `example.com/a` as a Go module, the VCS, and the address of the source code repository.
 func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -159,7 +121,7 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 	var modulePath string
 	var subpath string
 
-	// 1. Recursive search for the module root (longest match first)
+	// 1. Recursive longest-prefix search for module root.
 	for i := len(fullPathSegments); i > 0; i-- {
 		currentPrefix := strings.Join(fullPathSegments[:i], "/")
 		config, err = app.storage.Get(ctx, "/"+currentPrefix)
@@ -176,10 +138,9 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Fallback to CSR for the first segment if no match found in storage
-	// only support single segment repo name (no sub-modules, paths are for sub-packages, if any).
+	// 2. Fallback lookup on first segment when no match exists in storage.
 	if config == nil && app.fallback != nil {
-		repoURL, err := app.fallback.RepoChecker.CheckRepo(ctx, repoName)
+		repoURL, err := app.fallback.checker.CheckRepo(ctx, repoName)
 		if err == nil && repoURL != "" {
 			config = &storage.RepoConfig{
 				Repo: repoURL,
@@ -189,7 +150,6 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				return
 			}
-			// Write back to storage
 			_ = app.doRegisterRepo(ctx, repoName, config)
 			modulePath = repoName
 			if len(fullPathSegments) > 1 {
@@ -213,15 +173,7 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(attrs...)
 
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", app.cacheMaxAge))
-	if err := goVanityMetaTagTmpl.Execute(w, struct {
-		Import  string
-		Subpath string
-		Repo    string
-		Display string
-		VCS     string
-		Subdir  string
-		IsGoGet bool
-	}{
+	if err := ui.RenderVanityPage(w, ui.VanityPageData{
 		Import:  app.derivedHost(r) + "/" + modulePath,
 		Subpath: subpath,
 		Repo:    config.Repo,

@@ -97,7 +97,7 @@ func TestGithubRegistry(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &GithubRegistry{
+			r := &Registry{
 				Branch:     tt.branch,
 				DefaultVCS: tt.defaultVCS,
 			}

@@ -82,7 +82,7 @@ func TestInMemoryStorage(t *testing.T) {
 	}
 
 	// Test Clear
-	mem.Clear(ctx)
+	mem.(*inMemoryCache).Clear(ctx)
 
 	// 4. Get again - should now find it in backend
 	got, err = mem.Get(ctx, "/missing")

@@ -99,7 +99,7 @@ func TestGAERouting(t *testing.T) {
 	}
 	logger := slog.Default()
 	
-	app := govanityurls.NewApp("example.com", 300, store, nil, nil, nil, logger)
+	app := govanityurls.NewApp(store, govanityurls.WithHost("example.com"), govanityurls.WithCacheMaxAge(300), govanityurls.WithLogger(logger))
 	if app == nil {
 		t.Fatal("expected app to not be nil")
 	}
@@ -107,8 +107,7 @@ func TestGAERouting(t *testing.T) {
 	mux := http.NewServeMux()
 
 	// Register public and IAP-protected private handlers.
-	iapValidator := iap.NewIAP("test-iap-audience", logger)
-	iapMiddleware := iapValidator.Middleware
+	iapMiddleware := iap.New("test-iap-audience", iap.WithLogger(logger))
 	app.RegisterHandlers(mux, govanityurls.WithPrivateMiddleware(iapMiddleware))
 
 	mux.HandleFunc("GET /_ah/health", func(w http.ResponseWriter, r *http.Request) {

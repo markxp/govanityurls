@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"cloud.google.com/go/auth/credentials/idtoken"
 )
@@ -24,48 +25,81 @@ type AttrLogger interface {
 	WithGroup(name string) *slog.Logger
 }
 
-// IAP validates IAP JWT tokens.
-type IAP struct {
+// Middleware is an HTTP middleware function.
+type Middleware = func(http.Handler) http.Handler
+
+// Option configures the IAP middleware.
+type Option func(*validator)
+
+// WithLogger sets a custom AttrLogger (ignored if nil; defaults to slog.Default()).
+func WithLogger(logger AttrLogger) Option {
+	return func(v *validator) {
+		if logger != nil {
+			v.logger = logger
+		}
+	}
+}
+
+// WithJWTValidator overrides the JWT validation function (primarily for testing; ignored if nil).
+func WithJWTValidator(fn func(ctx context.Context, token, audience string) (*idtoken.Payload, error)) Option {
+	return func(v *validator) {
+		if fn != nil {
+			v.validateJWT = fn
+		}
+	}
+}
+
+type validator struct {
 	audience    string
 	logger      AttrLogger
 	validateJWT func(ctx context.Context, token, audience string) (*idtoken.Payload, error)
 }
 
-// NewIAP creates a new IAP validator with the specified audience and logger.
-func NewIAP(audience string, logger AttrLogger) *IAP {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	return &IAP{
-		audience:    audience,
-		logger:      logger,
+const iapHeader = "x-goog-iap-jwt-assertion"
+
+var (
+	errHeaderNotExist  = errors.New("x-goog-iap-jwt-assertion header is not present")
+	errMissingAudience = errors.New("iap audience is not configured")
+)
+
+// New returns an HTTP middleware that enforces Google Cloud IAP JWT assertions against audience.
+// Requests fail closed with 401 Unauthorized when the header is missing, audience is empty,
+// or JWT validation fails.
+func New(audience string, opts ...Option) Middleware {
+	v := &validator{
+		audience:    strings.TrimSpace(audience),
+		logger:      slog.Default(),
 		validateJWT: idtoken.Validate,
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(v)
+		}
+	}
+	return v.middleware
 }
 
-var iapHeader = "x-goog-iap-jwt-assertion"
-
-// IAPHeaderNotExist is returned when the IAP JWT header is not found in the request.
-var IAPHeaderNotExist = errors.New("x-goog-iap-jwt-assertion header is not present")
-
-// ValidateIAPToken validates the IAP JWT token in the request header against the configured audience.
-func (iap *IAP) ValidateIAPToken(r *http.Request) (*idtoken.Payload, error) {
+func (v *validator) validate(r *http.Request) (*idtoken.Payload, error) {
 	iapJWT := r.Header.Get(iapHeader)
 	if iapJWT == "" {
-		return nil, IAPHeaderNotExist
+		return nil, errHeaderNotExist
 	}
-	return iap.validateJWT(r.Context(), iapJWT, iap.audience)
+	if v.audience == "" {
+		return nil, errMissingAudience
+	}
+	return v.validateJWT(r.Context(), iapJWT, v.audience)
 }
 
-// Middleware returns an HTTP handler that validates the IAP JWT token before forwarding to the next handler.
-func (iap *IAP) Middleware(next http.Handler) http.Handler {
+func (v *validator) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, err := iap.ValidateIAPToken(r)
-		if err != nil {
-			if errors.Is(err, IAPHeaderNotExist) {
-				iap.logger.LogAttrs(r.Context(), slog.LevelInfo, "IAP header is not present")
-			} else {
-				iap.logger.LogAttrs(r.Context(), slog.LevelInfo, fmt.Sprintf("Failed to validate IAP token: %v. JWT=%s", err.Error(), r.Header.Get(iapHeader)), slog.String("error", err.Error()))
+		if _, err := v.validate(r); err != nil {
+			switch {
+			case errors.Is(err, errHeaderNotExist):
+				v.logger.LogAttrs(r.Context(), slog.LevelInfo, "IAP header is not present")
+			case errors.Is(err, errMissingAudience):
+				v.logger.LogAttrs(r.Context(), slog.LevelWarn, "IAP audience is not configured")
+			default:
+				v.logger.LogAttrs(r.Context(), slog.LevelInfo, fmt.Sprintf("Failed to validate IAP token: %v. JWT=%s", err.Error(), r.Header.Get(iapHeader)), slog.String("error", err.Error()))
 			}
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 			return

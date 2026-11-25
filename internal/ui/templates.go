@@ -1,6 +1,52 @@
-package govanityurls
+package ui
 
-import "html/template"
+import (
+	"html/template"
+	"io"
+)
+
+// IndexData holds the template parameters for the root module listing page.
+type IndexData struct {
+	Host  string
+	Paths []string
+}
+
+// AdminFormData holds the template parameters for the module registration page.
+type AdminFormData struct {
+	Host    string
+	Message string
+	Path    string
+	Repo    string
+	VCS     string
+	Display string
+	Subdir  string
+}
+
+// VanityPageData holds the template parameters for go-get meta tags and human landing pages.
+type VanityPageData struct {
+	Import  string
+	Subpath string
+	Repo    string
+	Display string
+	VCS     string
+	Subdir  string
+	IsGoGet bool
+}
+
+// RenderIndex renders the module directory index page to w.
+func RenderIndex(w io.Writer, data IndexData) error {
+	return indexTmpl.Execute(w, data)
+}
+
+// RenderAdminForm renders the administrative module registration form to w.
+func RenderAdminForm(w io.Writer, data AdminFormData) error {
+	return registerRepoTmpl.Execute(w, data)
+}
+
+// RenderVanityPage renders go-import/go-source meta tags (when IsGoGet) or the human module landing page.
+func RenderVanityPage(w io.Writer, data VanityPageData) error {
+	return goVanityMetaTagTmpl.Execute(w, data)
+}
 
 const styleCSS = `
 @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');

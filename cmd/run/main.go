@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -14,47 +13,21 @@ import (
 	"syscall"
 	"time"
 
-	cloudtasks "cloud.google.com/go/cloudtasks/apiv2"
-	"cloud.google.com/go/firestore"
+	gcloudtasks "cloud.google.com/go/cloudtasks/apiv2"
+	cloudfr "cloud.google.com/go/firestore"
 	"github.com/markxp/govanityurls"
 	oo "github.com/markxp/govanityurls/auth/oauth2"
 	"github.com/markxp/govanityurls/auth/oidc"
-	"github.com/markxp/govanityurls/storage"
-	"go.opentelemetry.io/otel/trace"
+	"github.com/markxp/govanityurls/contrib/cloudtasks"
+	"github.com/markxp/govanityurls/internal/gcplog"
+	firestorestore "github.com/markxp/govanityurls/storage/firestore"
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 )
 
-// gcpTraceHandler wraps a slog.Handler to inject GCP-compatible trace and span IDs.
-type gcpTraceHandler struct {
-	slog.Handler
-	projectID string
-}
-
-func (h *gcpTraceHandler) Handle(ctx context.Context, r slog.Record) error {
-	spanContext := trace.SpanContextFromContext(ctx)
-	if spanContext.IsValid() {
-		if h.projectID != "" {
-			r.AddAttrs(slog.String("logging.googleapis.com/trace", fmt.Sprintf("projects/%s/traces/%s", h.projectID, spanContext.TraceID().String())))
-		} else {
-			r.AddAttrs(slog.String("logging.googleapis.com/trace", spanContext.TraceID().String()))
-		}
-		r.AddAttrs(slog.String("logging.googleapis.com/spanId", spanContext.SpanID().String()))
-		r.AddAttrs(slog.Bool("logging.googleapis.com/trace_sampled", spanContext.IsSampled()))
-	}
-	return h.Handler.Handle(ctx, r)
-}
-
 func main() {
-	// Initialize GCP trace-aware JSON logger.
 	projectID := os.Getenv("GOOGLE_CLOUD_PROJECT")
-	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	})
-	logger := slog.New(&gcpTraceHandler{
-		Handler:   jsonHandler,
-		projectID: projectID,
-	})
+	logger := gcplog.New(os.Stdout, projectID, slog.LevelInfo)
 	slog.SetDefault(logger)
 
 	if projectID == "" {
@@ -68,13 +41,13 @@ func main() {
 	}
 
 	ctx := context.Background()
-	firestoreClient, err := firestore.NewClient(ctx, projectID)
+	firestoreClient, err := cloudfr.NewClient(ctx, projectID)
 	if err != nil {
 		slog.Error("Failed to initialize Firestore client", slog.Any("error", err))
 		os.Exit(1)
 	}
 
-	store := storage.NewFirestoreStorage(firestoreClient, collection)
+	store := firestorestore.New(firestoreClient, collection)
 
 	vanityHost := os.Getenv("VANITY_HOST")
 	cacheMaxAgeSec := 300
@@ -88,9 +61,6 @@ func main() {
 	clientSecret := strings.TrimSpace(os.Getenv("OAUTH_CLIENT_SECRET"))
 	redirectURL := strings.TrimSpace(os.Getenv("OAUTH_REDIRECT_URL"))
 
-	// auth: we use OIDC
-
-	// 1. prepare standard oauth2.Config for Google OIDC
 	oauthConfig := &oauth2.Config{
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
@@ -99,7 +69,6 @@ func main() {
 		Endpoint:     google.Endpoint,
 	}
 
-	// 2. prepare the allow list for emails and domains (with limited whitelists)
 	var allowedEmails []string
 	if emailsStr := os.Getenv("ALLOWED_EMAILS"); emailsStr != "" {
 		for _, e := range strings.Split(emailsStr, ",") {
@@ -118,7 +87,6 @@ func main() {
 		}
 	}
 
-	// 3. prepare the shared secret for OAuth state signing.
 	// Required: Cloud Run scales horizontally, and /_admin/login and /_admin/callback
 	// may land on different instances, so every instance must share the same key.
 	stateSecretStr := os.Getenv("OAUTH_STATE_SECRET")
@@ -128,20 +96,23 @@ func main() {
 	}
 	stateSecret := []byte(stateSecretStr)
 
-	// 4. Create a single auth middleware
-	// 4.1 prepare the options for the auth middleware
-	opts := []oo.Option{
+	authMiddleware, loginHandler, callbackHandler := oo.New(
+		oauthConfig,
+		stateSecret,
+		"/_admin/login",
+		"/_admin",
 		oo.WithAllowedEmails(allowedEmails),
 		oo.WithAllowedDomains(allowedDomains),
 		oo.WithLogger(logger),
+	)
+
+	appOpts := []govanityurls.AppOption{
+		govanityurls.WithHost(vanityHost),
+		govanityurls.WithCacheMaxAge(cacheMaxAgeSec),
+		govanityurls.WithLogger(logger),
 	}
 
-	// 4.2 prepare the auth middleware with `login` path, `defaultLandingPath` path for staring and ending of the oauth2 flow.
-	authMiddleware, loginHandler, callbackHandler := oo.New(oauthConfig, stateSecret, "/_admin/login", "/_admin", opts...)
-
-	// 5. Optional Cloud Tasks async registration + OIDC bearer-token verification for /_internal/*
-	var asyncCfg *govanityurls.AsyncRegisterConfig
-	var internalMiddleware func(http.Handler) http.Handler
+	var internalMiddleware govanityurls.Middleware
 	if queuePath := strings.TrimSpace(os.Getenv("CLOUD_TASKS_QUEUE")); queuePath != "" {
 		targetURL := strings.TrimSpace(os.Getenv("CLOUD_TASKS_TARGET_URL"))
 		taskSA := strings.TrimSpace(os.Getenv("CLOUD_TASKS_SERVICE_ACCOUNT"))
@@ -154,26 +125,27 @@ func main() {
 			audience = targetURL
 		}
 
-		tasksClient, err := cloudtasks.NewClient(ctx)
+		tasksClient, err := gcloudtasks.NewClient(ctx)
 		if err != nil {
 			slog.Error("Failed to initialize Cloud Tasks client", slog.Any("error", err))
 			os.Exit(1)
 		}
-		submitter := govanityurls.NewCloudTasksSubmitter(tasksClient, queuePath, targetURL, taskSA, govanityurls.WithAudience(audience))
-		asyncCfg = &govanityurls.AsyncRegisterConfig{
-			TaskClient:               submitter,
-			TaskClientServiceAccount: taskSA,
-		}
-		oidcValidator := oidc.NewValidator(audience, []string{taskSA}, oidc.WithLogger(logger))
-		internalMiddleware = oidcValidator.Middleware
+		submitter := cloudtasks.New(
+			tasksClient,
+			queuePath,
+			targetURL,
+			taskSA,
+			cloudtasks.WithAudience(audience),
+			cloudtasks.WithLogger(logger),
+		)
+		appOpts = append(appOpts, govanityurls.WithTaskSubmitter(submitter))
+		internalMiddleware = oidc.New(audience, []string{taskSA}, oidc.WithLogger(logger))
 	}
 
-	app := govanityurls.NewApp(vanityHost, cacheMaxAgeSec, store, nil, nil, asyncCfg, logger)
+	app := govanityurls.NewApp(store, appOpts...)
 
 	mux := http.NewServeMux()
 	registerRoutes(mux, app, authMiddleware, loginHandler, callbackHandler, internalMiddleware)
-
-	handler := mux
 
 	healthPort := os.Getenv("HEALTH_PORT")
 	if healthPort == "" {
@@ -195,16 +167,14 @@ func main() {
 
 	server := &http.Server{
 		Addr:    ":" + port,
-		Handler: handler,
+		Handler: mux,
 		BaseContext: func(l net.Listener) context.Context {
 			return ctx
 		},
 	}
 
-	// Register App's storage shutdown handler
 	app.RegisterShutdownFunc(server)
 
-	// Graceful shutdown signaling
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 
@@ -244,12 +214,11 @@ func main() {
 func registerRoutes(
 	mux *http.ServeMux,
 	app *govanityurls.App,
-	authMiddleware func(http.Handler) http.Handler,
+	authMiddleware govanityurls.Middleware,
 	loginHandler http.Handler,
 	callbackHandler http.Handler,
-	internalMiddleware func(http.Handler) http.Handler,
+	internalMiddleware govanityurls.Middleware,
 ) {
-	// OAuth2 login and callback handlers
 	mux.Handle("GET /_admin/login", loginHandler)
 	mux.Handle("GET /_admin/callback", callbackHandler)
 

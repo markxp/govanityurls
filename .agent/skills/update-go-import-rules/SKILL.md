@@ -38,9 +38,9 @@ Every change to `go-import` or `go-source` rules must remain consistent across a
 | :--- | :--- | :--- |
 | **Workspace Spec Rule** | [.agent/rules/follow-go-module-import-spec.md](file:///home/markxp/workspace/govanityurls/.agent/rules/follow-go-module-import-spec.md) | HTTP handling invariants, `<meta>` syntax, field table (`Path`, `Repo`, `VCS`, `Display`, `Subdir`), and display placeholders (`{/dir}`, `{dir}`, `{file}`, `{line}`). |
 | **Storage Schema** | [storage/storage.go](file:///home/markxp/workspace/govanityurls/storage/storage.go) | `RepoConfig` struct tags (`firestore`, `yaml`, `json`) if configuration fields are added or renamed. |
-| **Validation & Fixer** | [registry/registry.go](file:///home/markxp/workspace/govanityurls/registry/registry.go) | `Registry` interface comments, `RepoConfigFixer.Fix` regexes (`repoRe`, `vcsRe`), 3-field `Display` validation, and `ExtractSubdir`. |
+| **Validation & Fixer** | [registry/registry.go](file:///home/markxp/workspace/govanityurls/registry/registry.go), [internal/repofix/repofix.go](file:///home/markxp/workspace/govanityurls/internal/repofix/repofix.go) | `Registry` interface comments, `Fixer.Fix` regexes (`repoRe`, `vcsRe`), 3-field `Display` validation, and `ExtractSubdir`. |
 | **Provider Registries** | [contrib/github/github.go](file:///home/markxp/workspace/govanityurls/contrib/github/github.go), [contrib/bitbucket/bitbucket.go](file:///home/markxp/workspace/govanityurls/contrib/bitbucket/bitbucket.go), [contrib/cloudsourcerepo/cloudsourcerepo.go](file:///home/markxp/workspace/govanityurls/contrib/cloudsourcerepo/cloudsourcerepo.go) | Provider-specific `ServerName()`, `VCS()`, `Display()`, and `Subdir()` implementations. |
-| **HTTP Routing & HTML** | [app.go](file:///home/markxp/workspace/govanityurls/app.go), [templates.go](file:///home/markxp/workspace/govanityurls/templates.go) | Longest-prefix module resolution (`getRepo`), `/_admin` form parsing (`postRegisterRepoForm`), `<select name="vcs">` options & help cards (`registerRepoTmpl`), and `<meta>` rendering (`goVanityMetaTagTmpl`). |
+| **HTTP Routing & HTML** | [app.go](file:///home/markxp/workspace/govanityurls/app.go), [internal/ui/templates.go](file:///home/markxp/workspace/govanityurls/internal/ui/templates.go) | Longest-prefix module resolution (`getRepo`), `/_admin` form parsing (`postRegisterRepoForm`), `<select name="vcs">` options & help cards (`registerRepoTmpl`), and `<meta>` rendering (`goVanityMetaTagTmpl`). |
 
 ---
 
@@ -62,7 +62,7 @@ Whenever `go-import` or `go-source` rules change, update [README.md](file:///hom
 ## 4. Verification Checklist
 
 1. **Add/Update Unit Tests**:
-   * Validation & `Fix()` cases in [registry/registry_test.go](file:///home/markxp/workspace/govanityurls/registry/registry_test.go).
+   * Validation & `Fix()` cases in [repofix_test.go](file:///home/markxp/workspace/govanityurls/internal/repofix/repofix_test.go).
    * Provider `Display()` / `Subdir()` cases in `contrib/*/*_test.go`.
    * End-to-end `?go-get=1` vs browser HTML rendering and `/_admin` registration in [app_test.go](file:///home/markxp/workspace/govanityurls/app_test.go).
 2. **Run Test Suite**:
@@ -70,4 +70,4 @@ Whenever `go-import` or `go-source` rules change, update [README.md](file:///hom
    go test -race ./...
    ```
 3. **Audit Drift Across Files**:
-   Verify that `vcsRe` in `registry/registry.go`, `<option>` tags in `templates.go`, the validation table in `.agent/rules/follow-go-module-import-spec.md`, and the schema table in `README.md` all match without discrepancy.
+   Verify that `vcsRe` in `internal/repofix/repofix.go`, `<option>` tags in `internal/ui/templates.go`, the validation table in `.agent/rules/follow-go-module-import-spec.md`, and the schema table in `README.md` all match without discrepancy.

@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/markxp/govanityurls/contrib/github"
-	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
 )
 
@@ -28,8 +27,13 @@ func TestRegisterHandlers(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{
 			"/pub": {Repo: "https://github.com/example/pub", VCS: "git"},
 		}}
-		asyncCfg := &AsyncRegisterConfig{TaskClientServiceAccount: "tasks@example.iam.gserviceaccount.com"}
-		app := NewApp("example.com", 300, store, nil, []registry.Registry{&github.GithubRegistry{}}, asyncCfg, nil)
+		app := NewApp(
+			store,
+			WithHost("example.com"),
+			WithCacheMaxAge(300),
+			WithRegistries(&github.Registry{}),
+			WithTaskSubmitter(&stubTaskSubmitter{}),
+		)
 
 		mux := http.NewServeMux()
 		app.RegisterHandlers(
@@ -84,8 +88,13 @@ func TestRegisterHandlers(t *testing.T) {
 
 	t.Run("WithPrivateMiddleware covers both admin and internal routes", func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-		asyncCfg := &AsyncRegisterConfig{TaskClientServiceAccount: "tasks@example.iam.gserviceaccount.com"}
-		app := NewApp("example.com", 300, store, nil, []registry.Registry{&github.GithubRegistry{}}, asyncCfg, nil)
+		app := NewApp(
+			store,
+			WithHost("example.com"),
+			WithCacheMaxAge(300),
+			WithRegistries(&github.Registry{}),
+			WithTaskSubmitter(&stubTaskSubmitter{}),
+		)
 
 		mux := http.NewServeMux()
 		app.RegisterHandlers(mux, WithPrivateMiddleware(headerGuard("X-IAP-JWT", "valid-iap")))
@@ -116,29 +125,6 @@ func TestRegisterHandlers(t *testing.T) {
 			}
 		}
 	})
-
-	t.Run("Backward-compatible GetPublicHandlers and GetPrivateHandlers", func(t *testing.T) {
-		store := &mockStorage{data: map[string]*storage.RepoConfig{
-			"/legacy": {Repo: "https://github.com/example/legacy", VCS: "git"},
-		}}
-		asyncCfg := &AsyncRegisterConfig{TaskClientServiceAccount: "tasks@example.iam.gserviceaccount.com"}
-		app := NewApp("example.com", 300, store, nil, []registry.Registry{&github.GithubRegistry{}}, asyncCfg, nil)
-
-		mux := http.NewServeMux()
-		for p, h := range app.GetPublicHandlers() {
-			mux.Handle(p, h)
-		}
-		for p, h := range app.GetPrivateHandlers() {
-			mux.Handle(p, h)
-		}
-
-		req := httptest.NewRequest(http.MethodGet, "/legacy?go-get=1", nil)
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Errorf("GET /legacy?go-get=1 status = %d, want 200", rec.Code)
-		}
-	})
 }
 
 func TestRegisterHandlersPanics(t *testing.T) {
@@ -167,11 +153,10 @@ func TestRegisterHandlersPanics(t *testing.T) {
 			},
 		},
 		{
-			name: "WithAdminMiddleware without WithInternalMiddleware when asyncCfg != nil panics",
+			name: "WithAdminMiddleware without WithInternalMiddleware when taskSubmitter != nil panics",
 			fn: func() {
 				store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-				asyncCfg := &AsyncRegisterConfig{TaskClientServiceAccount: "tasks@example.iam.gserviceaccount.com"}
-				app := NewApp("example.com", 300, store, nil, nil, asyncCfg, nil)
+				app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithTaskSubmitter(&stubTaskSubmitter{}))
 				app.RegisterHandlers(http.NewServeMux(), WithAdminMiddleware(noopMW))
 			},
 		},

@@ -4,40 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 
+	"github.com/markxp/govanityurls/internal/ui"
 	"github.com/markxp/govanityurls/storage"
 	"go.opentelemetry.io/otel/trace"
 )
-
-// registerRepoFormData is the data structure for the admin form to register a new repository.
-type registerRepoFormData struct {
-	Host    string
-	Message string
-	Path    string
-	Repo    string
-	VCS     string
-	Display string
-	Subdir  string
-}
 
 type registerRepoPayload struct {
 	Path       string              `json:"path"`
 	RepoConfig *storage.RepoConfig `json:"repoConfig"`
 }
 
-// getRegisterRepoForm renders the admin form to register a new repository.
 func (app *App) getRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
-	if err := registerRepoTmpl.Execute(w, &registerRepoFormData{Host: app.derivedHost(r)}); err != nil {
+	if err := ui.RenderAdminForm(w, ui.AdminFormData{Host: app.derivedHost(r)}); err != nil {
 		app.logger.LogAttrs(r.Context(), slog.LevelError, "Failed to render: GET /_admin", slog.Any("error", err))
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
 }
 
-// getRepoConfig renders the admin form with pre-filled values for an existing repository.
 func (app *App) getRepoConfig(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -58,24 +45,19 @@ func (app *App) getRepoConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := &registerRepoFormData{
+	if err := ui.RenderAdminForm(w, ui.AdminFormData{
 		Host:    app.derivedHost(r),
 		Path:    path,
 		Repo:    config.Repo,
 		VCS:     config.VCS,
 		Display: config.Display,
 		Subdir:  config.Subdir,
-	}
-
-	if err := registerRepoTmpl.Execute(w, data); err != nil {
+	}); err != nil {
 		app.logger.LogAttrs(ctx, slog.LevelError, "Failed to render repo config", slog.String("path", path), slog.Any("error", err))
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
 }
 
-// postRegisterRepoForm registers a new repository. It is for the users to hit.
-// If the app has a task client, it will create a task to do the actual "register repo" job asynchronously.
-// Otherwise, it will do the job synchronously.
 func (app *App) postRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "cannot parse form:"+err.Error(), http.StatusBadRequest)
@@ -112,11 +94,10 @@ func (app *App) postRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data := &registerRepoFormData{
+	if err := ui.RenderAdminForm(w, ui.AdminFormData{
 		Host:    app.derivedHost(r),
 		Message: "The Go module is registered successfully!",
-	}
-	if err := registerRepoTmpl.Execute(w, data); err != nil {
+	}); err != nil {
 		app.logger.LogAttrs(r.Context(), slog.LevelError, "Failed to render admin form", slog.Any("error", err))
 	}
 }
@@ -125,17 +106,16 @@ func (app *App) doRegisterRepo(ctx context.Context, path string, rc *storage.Rep
 	ctx, span := tracer.Start(ctx, "doRegisterRepo")
 	defer span.End()
 
-	if app.asyncCfg == nil || app.asyncCfg.TaskClient == nil {
+	if app.taskSubmitter == nil {
 		return app.storage.Set(ctx, path, rc)
 	}
 
-	// Fires a task to do the actual "create repo" job asynchronously.
 	taskPayload := &WriteConfigPayload{
 		Path:   path,
 		Config: rc,
 	}
 
-	err := app.asyncCfg.TaskClient.CreateTask(ctx, taskPayload)
+	err := app.taskSubmitter.CreateTask(ctx, taskPayload)
 	if err == nil {
 		return nil
 	}
@@ -145,11 +125,9 @@ func (app *App) doRegisterRepo(ctx context.Context, path string, rc *storage.Rep
 	return app.storage.Set(ctx, path, rc)
 }
 
-// asyncRegisterRepo does the actual "register repo" job asynchronously, triggered by TaskSubmitter.
 func (app *App) asyncRegisterRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	// decode the json payload and write to the storage.
 	var payload WriteConfigPayload
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		app.logger.LogAttrs(ctx, slog.LevelInfo, "Failed to decode payload", slog.Any("error", err))
@@ -182,20 +160,4 @@ func (app *App) asyncRegisterRepo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusCreated)
-}
-
-func (app *App) clearCache(w http.ResponseWriter, r *http.Request) {
-	ctx, span := tracer.Start(r.Context(), "clearCache")
-	defer span.End()
-
-	var memStore *storage.InMemoryCache
-	var ok bool
-	if memStore, ok = app.storage.(*storage.InMemoryCache); !ok {
-		w.WriteHeader(http.StatusNotImplemented)
-		_, _ = io.WriteString(w, "cache cannot be cleared or cache is unavailable")
-		return
-	}
-
-	memStore.Clear(ctx)
-	w.WriteHeader(http.StatusNoContent)
 }

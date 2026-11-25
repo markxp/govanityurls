@@ -7,25 +7,24 @@ import (
 	"github.com/hashicorp/golang-lru/v2/expirable"
 )
 
-var _ Storage = (*InMemoryCache)(nil)
+var _ Storage = (*inMemoryCache)(nil)
 
-// InMemoryCache implements Storage and caches repository configurations in memory using an LRU cache.
-type InMemoryCache struct {
+type inMemoryCache struct {
 	cache *expirable.LRU[string, *RepoConfig]
 	next  Storage
 }
 
-// NewInMemoryCache creates a new InMemoryCache with the specified cache size and TTL, backed by the next Storage.
-func NewInMemoryCache(size int, ttl time.Duration, next Storage) *InMemoryCache {
+// NewInMemoryCache wraps next with an in-memory LRU cache bounded by size and ttl.
+func NewInMemoryCache(size int, ttl time.Duration, next Storage) Storage {
 	cache := expirable.NewLRU[string, *RepoConfig](size, nil, ttl)
-	return &InMemoryCache{
+	return &inMemoryCache{
 		cache: cache,
 		next:  next,
 	}
 }
 
-func (s *InMemoryCache) Get(ctx context.Context, path string) (*RepoConfig, error) {
-	ctx, span := tracer.Start(ctx, "InMemoryCache.Get")
+func (s *inMemoryCache) Get(ctx context.Context, path string) (*RepoConfig, error) {
+	ctx, span := tracer.Start(ctx, "inMemoryCache.Get")
 	defer span.End()
 
 	if val, ok := s.cache.Get(path); ok {
@@ -37,13 +36,13 @@ func (s *InMemoryCache) Get(ctx context.Context, path string) (*RepoConfig, erro
 		return nil, err
 	}
 
-	// Cache the result, even if it is nil (negative caching)
+	// Cache the result, even if it is nil (negative caching).
 	s.cache.Add(path, config)
 	return config, nil
 }
 
-func (s *InMemoryCache) Set(ctx context.Context, path string, config *RepoConfig) error {
-	ctx, span := tracer.Start(ctx, "InMemoryCache.Set")
+func (s *inMemoryCache) Set(ctx context.Context, path string, config *RepoConfig) error {
+	ctx, span := tracer.Start(ctx, "inMemoryCache.Set")
 	defer span.End()
 
 	if err := s.next.Set(ctx, path, config); err != nil {
@@ -53,17 +52,15 @@ func (s *InMemoryCache) Set(ctx context.Context, path string, config *RepoConfig
 	return nil
 }
 
-func (s *InMemoryCache) ListAll(ctx context.Context) ([]string, error) {
-	ctx, span := tracer.Start(ctx, "InMemoryCache.ListAll")
+func (s *inMemoryCache) ListAll(ctx context.Context) ([]string, error) {
+	ctx, span := tracer.Start(ctx, "inMemoryCache.ListAll")
 	defer span.End()
 
-	// For listing, we bypass cache and ask the underlying storage.
-	// We could potentially cache the list, but it's complex to invalidate directly.
 	return s.next.ListAll(ctx)
 }
 
-func (s *InMemoryCache) Delete(ctx context.Context, path string) error {
-	ctx, span := tracer.Start(ctx, "InMemoryCache.Delete")
+func (s *inMemoryCache) Delete(ctx context.Context, path string) error {
+	ctx, span := tracer.Start(ctx, "inMemoryCache.Delete")
 	defer span.End()
 
 	if err := s.next.Delete(ctx, path); err != nil {
@@ -73,15 +70,15 @@ func (s *InMemoryCache) Delete(ctx context.Context, path string) error {
 	return nil
 }
 
-// Clear purges all items from the cache.
-func (s *InMemoryCache) Clear(ctx context.Context) {
-	_, span := tracer.Start(ctx, "InMemoryCache.Clear")
+// Clear purges all entries from the in-memory cache.
+func (s *inMemoryCache) Clear(ctx context.Context) {
+	_, span := tracer.Start(ctx, "inMemoryCache.Clear")
 	defer span.End()
 	s.cache.Purge()
 }
 
-func (s *InMemoryCache) Close(ctx context.Context) error {
-	ctx, span := tracer.Start(ctx, "InMemoryCache.Close")
+func (s *inMemoryCache) Close(ctx context.Context) error {
+	ctx, span := tracer.Start(ctx, "inMemoryCache.Close")
 	defer span.End()
 	s.Clear(ctx)
 	if s.next != nil {

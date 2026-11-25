@@ -1,21 +1,61 @@
 //go:build integration
 
-package storage
+package firestore
 
 import (
 	"context"
 	"net"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
+	cloudfr "cloud.google.com/go/firestore"
+	"github.com/markxp/govanityurls/storage"
 )
 
+func testStorage(t *testing.T, s storage.Storage) {
+	t.Helper()
+	ctx := context.Background()
+
+	config := &storage.RepoConfig{
+		Repo:    "https://github.com/example/repo",
+		VCS:     "git",
+		Display: "https://github.com/example/repo _ _",
+	}
+	if err := s.Set(ctx, "/repo", config); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+
+	got, err := s.Get(ctx, "/repo")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got == nil || got.Repo != config.Repo || got.VCS != config.VCS || got.Display != config.Display {
+		t.Fatalf("Get = %v, want %v", got, config)
+	}
+
+	paths, err := s.ListAll(ctx)
+	if err != nil {
+		t.Fatalf("ListAll: %v", err)
+	}
+	if !slices.Contains(paths, "/repo") {
+		t.Errorf("ListAll did not find /repo in %v", paths)
+	}
+
+	if err := s.Delete(ctx, "/repo"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	got, err = s.Get(ctx, "/repo")
+	if err != nil {
+		t.Fatalf("Get after delete: %v", err)
+	}
+	if got != nil {
+		t.Errorf("Get after delete = %v, want nil", got)
+	}
+}
+
 func TestFirestoreStorage(t *testing.T) {
-	// The user requested to assume a Linux environment with gcloud well-set.
-	// We will start the firestore emulator using gcloud CLI.
-	// 1. Find a free port
 	var emulatorHost string
 	var ln net.Listener
 	var err error
@@ -33,8 +73,6 @@ func TestFirestoreStorage(t *testing.T) {
 	}
 
 	projectID := "test-project"
-
-	// 2. Start the emulator
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "gcloud", "emulators", "firestore", "start", "--host-port="+emulatorHost)
 	if err := cmd.Start(); err != nil {
@@ -42,13 +80,11 @@ func TestFirestoreStorage(t *testing.T) {
 		t.Fatalf("failed to start gcloud emulator: %v", err)
 	}
 
-	// Ensure cleanup: stop the emulator and wait for it to exit
 	t.Cleanup(func() {
 		cancel()
 		_ = cmd.Wait()
 	})
 
-	// 3. Wait for the emulator to be ready
 	ready := false
 	for range 20 {
 		conn, err := net.DialTimeout("tcp", emulatorHost, 500*time.Millisecond)
@@ -59,24 +95,20 @@ func TestFirestoreStorage(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-
 	if !ready {
 		t.Fatal("timeout waiting for firestore emulator to be ready")
 	}
 
-	// 4. Setup client and run tests
 	t.Setenv("FIRESTORE_EMULATOR_HOST", emulatorHost)
-	client, err := firestore.NewClient(ctx, projectID)
+	client, err := cloudfr.NewClient(ctx, projectID)
 	if err != nil {
 		t.Fatalf("Failed to create Firestore client: %v", err)
 	}
-	t.Cleanup(func() { client.Close() })
+	t.Cleanup(func() { _ = client.Close() })
 
-	// Use a dedicated collection for testing
 	collection := "vanity_urls_test"
-	s := NewFirestoreStorage(client, collection)
+	s := New(client, collection)
 
-	// Clean up data before and after
 	cleanupData := func() {
 		iter := client.Collection(collection).DocumentRefs(ctx)
 		for {
@@ -84,7 +116,7 @@ func TestFirestoreStorage(t *testing.T) {
 			if err != nil {
 				break
 			}
-			ref.Delete(ctx)
+			_, _ = ref.Delete(ctx)
 		}
 	}
 	cleanupData()

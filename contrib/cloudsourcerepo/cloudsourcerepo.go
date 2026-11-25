@@ -5,34 +5,30 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/markxp/govanityurls/internal/repofix"
 	"github.com/markxp/govanityurls/registry"
 	"google.golang.org/api/option"
 	sourcerepo "google.golang.org/api/sourcerepo/v1"
 )
 
-type baseRepoChecker = registry.RepoChecker
+var _ registry.RepoChecker = (*repoChecker)(nil)
 
-var _ baseRepoChecker = (*RepoChecker)(nil)
-
-// RepoChecker implements registry.RepoChecker for Google Cloud Source Repositories.
-type RepoChecker struct {
+type repoChecker struct {
 	svc       *sourcerepo.Service
 	projectID string
 }
 
-// NewService creates a new RepoChecker with a Google Cloud Source Repositories client.
-func NewService(ctx context.Context, projectID string, opts ...option.ClientOption) (*RepoChecker, error) {
+// NewService creates a registry.RepoChecker backed by Google Cloud Source Repositories.
+func NewService(ctx context.Context, projectID string, opts ...option.ClientOption) (registry.RepoChecker, error) {
 	svc, err := sourcerepo.NewService(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return &RepoChecker{svc: svc, projectID: projectID}, nil
+	return &repoChecker{svc: svc, projectID: projectID}, nil
 }
 
-// CheckRepo checks if a repository exists in the given project.
-// It returns the repository URL if found, or an empty string if not found.
-// The path is expected to be the repository name (e.g., "my-repo").
-func (s *RepoChecker) CheckRepo(_ context.Context, repoName string) (string, error) {
+// CheckRepo checks if a repository exists in the configured GCP project, returning its clone URL or "".
+func (s *repoChecker) CheckRepo(_ context.Context, repoName string) (string, error) {
 	// TODO: introduce otel tracing.
 	// Ensure repoName doesn't have leading slash
 	repoName = strings.TrimPrefix(repoName, "/")
@@ -91,5 +87,5 @@ func (r *Registry) Display(importPath, repo string) string {
 // The `go-import` meta tag supports `subdir` from Go 1.25.
 // Use `go help importpath` in Go 1.25+ to see the details.
 func (r *Registry) Subdir(importPath, repo string) string {
-	return registry.ExtractSubdir(importPath, repo)
+	return repofix.ExtractSubdir(importPath, repo)
 }

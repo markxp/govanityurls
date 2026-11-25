@@ -11,13 +11,8 @@ import (
 )
 
 func TestHandleWriteConfig(t *testing.T) {
-	asyncCfg := &AsyncRegisterConfig{
-		TaskClientServiceAccount: "cloudtasks@fake.service.account",
-		TaskClient:               nil, // Mocking sync execution since TaskClient is interface but nil -> sync
-	}
-
 	store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-	mux := newTestServer(store, nil, asyncCfg, 0)
+	mux := newTestServer(store, nil, nil, &stubTaskSubmitter{}, 0)
 	path := "/_internal/registerRepo"
 
 	tests := []struct {
@@ -70,7 +65,7 @@ func TestHandleWriteConfig(t *testing.T) {
 
 func TestAdminHandlers(t *testing.T) {
 	store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-	mux := newTestServer(store, nil, nil, 0)
+	mux := newTestServer(store, nil, nil, nil, 0)
 
 	// Test GET /_admin
 	t.Run("GET /_admin", func(t *testing.T) {

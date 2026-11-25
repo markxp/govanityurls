@@ -131,7 +131,7 @@ func TestCloudRunSetupApp(t *testing.T) {
 	}
 	authMiddleware, loginHandler, callbackHandler := oo.New(oauthConfig, stateSecret, "/_admin/login", "/_admin", opts...)
 
-	app := govanityurls.NewApp("example.com", 300, store, nil, nil, nil, logger)
+	app := govanityurls.NewApp(store, govanityurls.WithHost("example.com"), govanityurls.WithCacheMaxAge(300), govanityurls.WithLogger(logger))
 
 	mux := http.NewServeMux()
 	registerRoutes(mux, app, authMiddleware, loginHandler, callbackHandler, nil)
@@ -375,7 +375,7 @@ func TestCloudRunInternalOIDCRouting(t *testing.T) {
 	const taskSA = "cloud-tasks@my-project.iam.gserviceaccount.com"
 	const targetAudience = "https://go.example.com/_internal/registerRepo"
 
-	oidcValidator := oidc.NewValidator(
+	oidcMiddleware := oidc.New(
 		targetAudience,
 		[]string{taskSA},
 		oidc.WithLogger(logger),
@@ -394,13 +394,15 @@ func TestCloudRunInternalOIDCRouting(t *testing.T) {
 		}),
 	)
 
-	asyncCfg := &govanityurls.AsyncRegisterConfig{
-		TaskClient:               &mockTaskSubmitter{},
-		TaskClientServiceAccount: taskSA,
-	}
-	app := govanityurls.NewApp("example.com", 300, store, nil, nil, asyncCfg, logger)
+	app := govanityurls.NewApp(
+		store,
+		govanityurls.WithHost("example.com"),
+		govanityurls.WithCacheMaxAge(300),
+		govanityurls.WithTaskSubmitter(&mockTaskSubmitter{}),
+		govanityurls.WithLogger(logger),
+	)
 	mux := http.NewServeMux()
-	registerRoutes(mux, app, authMiddleware, loginHandler, callbackHandler, oidcValidator.Middleware)
+	registerRoutes(mux, app, authMiddleware, loginHandler, callbackHandler, oidcMiddleware)
 
 	t.Run("Internal endpoint rejects unauthenticated request with 401", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", strings.NewReader(`{"path":"/pkg","config":{"repo":"https://github.com/u/pkg","vcs":"git"}}`))
@@ -484,8 +486,7 @@ func TestCloudRunInternalOIDCRouting(t *testing.T) {
 
 func TestRegisterRoutesFailsClosedWithoutInternalMiddleware(t *testing.T) {
 	store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-	asyncCfg := &govanityurls.AsyncRegisterConfig{TaskClient: &mockTaskSubmitter{}}
-	app := govanityurls.NewApp("example.com", 300, store, nil, nil, asyncCfg, slog.Default())
+	app := govanityurls.NewApp(store, govanityurls.WithHost("example.com"), govanityurls.WithCacheMaxAge(300), govanityurls.WithTaskSubmitter(&mockTaskSubmitter{}))
 	noop := func(h http.Handler) http.Handler { return h }
 
 	defer func() {

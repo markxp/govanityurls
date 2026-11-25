@@ -25,49 +25,45 @@ type AttrLogger interface {
 	WithGroup(name string) *slog.Logger
 }
 
+// Middleware is an HTTP middleware function.
+type Middleware = func(http.Handler) http.Handler
+
 var (
-	// ErrMissingToken is returned when the Authorization Bearer token is missing or malformed.
-	ErrMissingToken = errors.New("missing or malformed bearer token")
-	// ErrInvalidIssuer is returned when the token issuer is not Google Accounts.
-	ErrInvalidIssuer = errors.New("invalid oidc token issuer")
-	// ErrUnauthorizedEmail is returned when the token's email claim is not in the allowlist.
-	ErrUnauthorizedEmail = errors.New("token email is not authorized")
-	// ErrMissingAudience is returned when the validator is configured without an expected audience.
-	ErrMissingAudience = errors.New("oidc audience is not configured")
+	errMissingToken      = errors.New("missing or malformed bearer token")
+	errInvalidIssuer     = errors.New("invalid oidc token issuer")
+	errUnauthorizedEmail = errors.New("token email is not authorized")
+	errMissingAudience   = errors.New("oidc audience is not configured")
 )
 
-// Validator validates Google OIDC ID tokens from Authorization Bearer headers (e.g. Cloud Tasks).
-type Validator struct {
+type validator struct {
 	audience      string
 	allowedEmails []string
 	logger        AttrLogger
 	validateJWT   func(ctx context.Context, token, audience string) (*idtoken.Payload, error)
 }
 
-// Option configures a Validator.
-type Option func(*Validator)
+// Option configures the OIDC middleware.
+type Option func(*validator)
 
-// WithLogger sets a custom logger for the Validator.
+// WithLogger sets a custom AttrLogger (ignored if nil; defaults to slog.Default()).
 func WithLogger(logger AttrLogger) Option {
-	return func(v *Validator) {
+	return func(v *validator) {
 		if logger != nil {
 			v.logger = logger
 		}
 	}
 }
 
-// WithJWTValidator overrides the JWT validation function (primarily for testing).
+// WithJWTValidator overrides the JWT validation function (primarily for testing; ignored if nil).
 func WithJWTValidator(fn func(ctx context.Context, token, audience string) (*idtoken.Payload, error)) Option {
-	return func(v *Validator) {
+	return func(v *validator) {
 		if fn != nil {
 			v.validateJWT = fn
 		}
 	}
 }
 
-// NewValidator creates a Validator that checks Google-signed OIDC tokens against audience and allowedEmails.
-// Both audience and at least one allowed email are required; requests fail closed if either is empty.
-func NewValidator(audience string, allowedEmails []string, opts ...Option) *Validator {
+func newValidator(audience string, allowedEmails []string, opts ...Option) *validator {
 	var normalizedEmails []string
 	for _, email := range allowedEmails {
 		if trimmed := strings.TrimSpace(email); trimmed != "" {
@@ -75,7 +71,7 @@ func NewValidator(audience string, allowedEmails []string, opts ...Option) *Vali
 		}
 	}
 
-	v := &Validator{
+	v := &validator{
 		audience:      strings.TrimSpace(audience),
 		allowedEmails: normalizedEmails,
 		logger:        slog.Default(),
@@ -89,19 +85,24 @@ func NewValidator(audience string, allowedEmails []string, opts ...Option) *Vali
 	return v
 }
 
-// ValidateRequest extracts and validates the Bearer OIDC token from the HTTP request.
-func (v *Validator) ValidateRequest(r *http.Request) (*idtoken.Payload, error) {
+// New returns an HTTP middleware that validates Google OIDC Bearer tokens (e.g. Cloud Tasks)
+// against audience and allowedEmails. Both audience and allowedEmails fail closed if empty.
+func New(audience string, allowedEmails []string, opts ...Option) Middleware {
+	return newValidator(audience, allowedEmails, opts...).middleware
+}
+
+func (v *validator) validateRequest(r *http.Request) (*idtoken.Payload, error) {
 	if v.audience == "" {
-		return nil, ErrMissingAudience
+		return nil, errMissingAudience
 	}
 
 	authHeader := r.Header.Get("Authorization")
 	if len(authHeader) <= 7 || !strings.EqualFold(authHeader[:7], "Bearer ") {
-		return nil, ErrMissingToken
+		return nil, errMissingToken
 	}
 	token := strings.TrimSpace(authHeader[7:])
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
-		return nil, ErrMissingToken
+		return nil, errMissingToken
 	}
 
 	payload, err := v.validateJWT(r.Context(), token, v.audience)
@@ -109,22 +110,21 @@ func (v *Validator) ValidateRequest(r *http.Request) (*idtoken.Payload, error) {
 		return nil, err
 	}
 	if payload == nil || (payload.Issuer != "https://accounts.google.com" && payload.Issuer != "accounts.google.com") {
-		return nil, ErrInvalidIssuer
+		return nil, errInvalidIssuer
 	}
 
 	email, _ := payload.Claims["email"].(string)
 	emailVerified, _ := payload.Claims["email_verified"].(bool)
 	if email == "" || !emailVerified || !slices.Contains(v.allowedEmails, email) {
-		return nil, ErrUnauthorizedEmail
+		return nil, errUnauthorizedEmail
 	}
 
 	return payload, nil
 }
 
-// Middleware returns an HTTP middleware that enforces valid OIDC Bearer tokens before calling next.
-func (v *Validator) Middleware(next http.Handler) http.Handler {
+func (v *validator) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := v.ValidateRequest(r); err != nil {
+		if _, err := v.validateRequest(r); err != nil {
 			v.logger.LogAttrs(r.Context(), slog.LevelWarn, "OIDC token validation failed", slog.String("error", err.Error()))
 			http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 			return

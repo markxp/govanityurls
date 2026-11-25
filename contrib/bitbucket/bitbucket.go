@@ -3,6 +3,7 @@ package bitbucket
 import (
 	"fmt"
 
+	"github.com/markxp/govanityurls/internal/repofix"
 	"github.com/markxp/govanityurls/registry"
 )
 
@@ -44,5 +45,5 @@ func (r *Registry) Display(importPath, repo string) string {
 
 // Subdir returns the subdirectory of the import path.
 func (r *Registry) Subdir(importPath, repo string) string {
-	return registry.ExtractSubdir(importPath, repo)
+	return repofix.ExtractSubdir(importPath, repo)
 }

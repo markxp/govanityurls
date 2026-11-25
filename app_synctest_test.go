@@ -29,11 +29,9 @@ func (m *mockTaskSubmitter) Close(ctx context.Context) error {
 func TestDoRegisterRepo_Async(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-		app := NewApp("example.com", 300, store, nil, nil, nil, nil)
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300))
 		submitter := &mockTaskSubmitter{app: app}
-		app.asyncCfg = &AsyncRegisterConfig{
-			TaskClient: submitter,
-		}
+		app.taskSubmitter = submitter
 
 		ctx := context.Background()
 		targetConfig := &storage.RepoConfig{

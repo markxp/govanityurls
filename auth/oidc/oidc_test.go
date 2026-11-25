@@ -293,13 +293,13 @@ func TestValidatorMiddleware(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			v := NewValidator(tc.audience, tc.allowedEmails, WithJWTValidator(tc.validateFn))
+			mw := New(tc.audience, tc.allowedEmails, WithJWTValidator(tc.validateFn))
 			req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
 			if tc.authHeader != "" {
 				req.Header.Set("Authorization", tc.authHeader)
 			}
 			rec := httptest.NewRecorder()
-			v.Middleware(okHandler).ServeHTTP(rec, req)
+			mw(okHandler).ServeHTTP(rec, req)
 
 			if rec.Code != tc.wantStatus {
 				t.Errorf("got status %d, want %d", rec.Code, tc.wantStatus)
@@ -312,7 +312,7 @@ func TestAllowedEmailsSliceCloneIsolation(t *testing.T) {
 	const testAudience = "https://go.example.com/_internal/registerRepo"
 	callerSlice := []string{"initial@my-project.iam.gserviceaccount.com"}
 
-	v := NewValidator(
+	v := newValidator(
 		testAudience,
 		callerSlice,
 		WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
@@ -327,13 +327,13 @@ func TestAllowedEmailsSliceCloneIsolation(t *testing.T) {
 		}),
 	)
 
-	// Mutate caller's slice after NewValidator returns.
+	// Mutate caller's slice after newValidator returns.
 	callerSlice[0] = "attacker@evil.iam.gserviceaccount.com"
 
 	req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
 	req.Header.Set("Authorization", "Bearer valid-token")
-	if _, err := v.ValidateRequest(req); !errors.Is(err, ErrUnauthorizedEmail) {
-		t.Fatalf("expected ErrUnauthorizedEmail after mutating caller slice, got %v", err)
+	if _, err := v.validateRequest(req); !errors.Is(err, errUnauthorizedEmail) {
+		t.Fatalf("expected errUnauthorizedEmail after mutating caller slice, got %v", err)
 	}
 }
 
@@ -364,7 +364,7 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 	const allowedSA = "cloud-tasks@my-project.iam.gserviceaccount.com"
 
 	t.Run("WithLogger(nil) and WithJWTValidator(nil) are safe no-ops", func(t *testing.T) {
-		v := NewValidator(testAudience, []string{allowedSA}, WithLogger(nil), WithJWTValidator(nil), nil)
+		v := newValidator(testAudience, []string{allowedSA}, WithLogger(nil), WithJWTValidator(nil), nil)
 		if v.logger == nil {
 			t.Fatal("expected non-nil default logger")
 		}
@@ -375,7 +375,7 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 		// Middleware should not panic when logging a rejection with WithLogger(nil).
 		req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
 		rec := httptest.NewRecorder()
-		v.Middleware(http.NotFoundHandler()).ServeHTTP(rec, req)
+		v.middleware(http.NotFoundHandler()).ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("status = %d, want 401", rec.Code)
 		}
@@ -383,11 +383,11 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 
 	t.Run("Custom logger captures warning attributes on rejection", func(t *testing.T) {
 		logger := &mockLogger{}
-		v := NewValidator(testAudience, []string{allowedSA}, WithLogger(logger))
+		mw := New(testAudience, []string{allowedSA}, WithLogger(logger))
 
 		req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
 		rec := httptest.NewRecorder()
-		v.Middleware(http.NotFoundHandler()).ServeHTTP(rec, req)
+		mw(http.NotFoundHandler()).ServeHTTP(rec, req)
 
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", rec.Code)
@@ -402,8 +402,8 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 		if recLog.msg != "OIDC token validation failed" {
 			t.Errorf("log msg = %q, want %q", recLog.msg, "OIDC token validation failed")
 		}
-		if recLog.attrs["error"] != ErrMissingToken.Error() {
-			t.Errorf("log error attr = %q, want %q", recLog.attrs["error"], ErrMissingToken.Error())
+		if recLog.attrs["error"] != errMissingToken.Error() {
+			t.Errorf("log error attr = %q, want %q", recLog.attrs["error"], errMissingToken.Error())
 		}
 	})
 
@@ -414,7 +414,7 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 
 		var sawVal any
 		var sawCanceled bool
-		v := NewValidator(
+		v := newValidator(
 			testAudience,
 			[]string{allowedSA},
 			WithJWTValidator(func(gotCtx context.Context, token, audience string) (*idtoken.Payload, error) {
@@ -426,7 +426,7 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 
 		req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil).WithContext(ctx)
 		req.Header.Set("Authorization", "Bearer valid-token")
-		_, err := v.ValidateRequest(req)
+		_, err := v.validateRequest(req)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled, got %v", err)
 		}
@@ -435,24 +435,24 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("ValidateRequest sentinel errors via errors.Is", func(t *testing.T) {
-		// 1. ErrMissingAudience
-		vNoAud := NewValidator("", []string{allowedSA})
+	t.Run("validateRequest sentinel errors via errors.Is", func(t *testing.T) {
+		// 1. errMissingAudience
+		vNoAud := newValidator("", []string{allowedSA})
 		req := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
 		req.Header.Set("Authorization", "Bearer valid-token")
-		if _, err := vNoAud.ValidateRequest(req); !errors.Is(err, ErrMissingAudience) {
-			t.Errorf("expected ErrMissingAudience, got %v", err)
+		if _, err := vNoAud.validateRequest(req); !errors.Is(err, errMissingAudience) {
+			t.Errorf("expected errMissingAudience, got %v", err)
 		}
 
-		// 2. ErrMissingToken
-		vMissingTok := NewValidator(testAudience, []string{allowedSA})
+		// 2. errMissingToken
+		vMissingTok := newValidator(testAudience, []string{allowedSA})
 		reqNoTok := httptest.NewRequest(http.MethodPost, "/_internal/registerRepo", nil)
-		if _, err := vMissingTok.ValidateRequest(reqNoTok); !errors.Is(err, ErrMissingToken) {
-			t.Errorf("expected ErrMissingToken, got %v", err)
+		if _, err := vMissingTok.validateRequest(reqNoTok); !errors.Is(err, errMissingToken) {
+			t.Errorf("expected errMissingToken, got %v", err)
 		}
 
-		// 3. ErrInvalidIssuer
-		vBadIss := NewValidator(
+		// 3. errInvalidIssuer
+		vBadIss := newValidator(
 			testAudience,
 			[]string{allowedSA},
 			WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
@@ -463,12 +463,12 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 				}, nil
 			}),
 		)
-		if _, err := vBadIss.ValidateRequest(req); !errors.Is(err, ErrInvalidIssuer) {
-			t.Errorf("expected ErrInvalidIssuer, got %v", err)
+		if _, err := vBadIss.validateRequest(req); !errors.Is(err, errInvalidIssuer) {
+			t.Errorf("expected errInvalidIssuer, got %v", err)
 		}
 
-		// 4. ErrUnauthorizedEmail
-		vUnauthEmail := NewValidator(
+		// 4. errUnauthorizedEmail
+		vUnauthEmail := newValidator(
 			testAudience,
 			[]string{allowedSA},
 			WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
@@ -479,8 +479,8 @@ func TestOptionsAndLoggingAndErrors(t *testing.T) {
 				}, nil
 			}),
 		)
-		if _, err := vUnauthEmail.ValidateRequest(req); !errors.Is(err, ErrUnauthorizedEmail) {
-			t.Errorf("expected ErrUnauthorizedEmail, got %v", err)
+		if _, err := vUnauthEmail.validateRequest(req); !errors.Is(err, errUnauthorizedEmail) {
+			t.Errorf("expected errUnauthorizedEmail, got %v", err)
 		}
 	})
 }

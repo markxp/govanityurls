@@ -72,8 +72,26 @@ func (m *mockRepoChecker) CheckRepo(_ context.Context, repoName string) (string,
 	return "", nil
 }
 
-func newTestServer(store storage.Storage, fallback *FallbackConfig, asyncCfg *AsyncRegisterConfig, cacheMaxAge int) *http.ServeMux {
-	app := NewApp("example.com", cacheMaxAge, store, fallback, []registry.Registry{&github.GithubRegistry{}}, asyncCfg, nil)
+type stubTaskSubmitter struct{}
+
+func (s *stubTaskSubmitter) CreateTask(context.Context, *WriteConfigPayload) error { return nil }
+func (s *stubTaskSubmitter) Close(context.Context) error                           { return nil }
+
+func newTestServer(store storage.Storage, checker registry.RepoChecker, reg registry.Registry, submitter TaskSubmitter, cacheMaxAge int) *http.ServeMux {
+	opts := []AppOption{
+		WithHost("example.com"),
+		WithRegistries(&github.Registry{}),
+	}
+	if cacheMaxAge > 0 {
+		opts = append(opts, WithCacheMaxAge(cacheMaxAge))
+	}
+	if checker != nil && reg != nil {
+		opts = append(opts, WithFallback(checker, reg))
+	}
+	if submitter != nil {
+		opts = append(opts, WithTaskSubmitter(submitter))
+	}
+	app := NewApp(store, opts...)
 	mux := http.NewServeMux()
 	app.RegisterHandlers(mux)
 	return mux
@@ -217,12 +235,7 @@ func TestHandler(t *testing.T) {
 			maps.Copy(store.data, test.registered)
 
 			csrChecker := &mockRepoChecker{repos: test.csrRepos}
-			fallback := &FallbackConfig{
-				RepoChecker: csrChecker,
-				Registry:    &cloudsourcerepo.Registry{},
-			}
-
-			mux := newTestServer(store, fallback, nil, 0)
+			mux := newTestServer(store, csrChecker, &cloudsourcerepo.Registry{}, nil, 0)
 			ts := httptest.NewServer(mux)
 			t.Cleanup(ts.Close)
 
@@ -284,7 +297,7 @@ func TestCacheHeader(t *testing.T) {
 	store := &mockStorage{data: map[string]*storage.RepoConfig{
 		"/portmidi": {Repo: "https://github.com/rakyll/portmidi"},
 	}}
-	mux := newTestServer(store, nil, nil, 300)
+	mux := newTestServer(store, nil, nil, nil, 300)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
@@ -302,8 +315,7 @@ func TestCacheHeader(t *testing.T) {
 
 func TestRegisterShutdownFuncNilTaskClient(t *testing.T) {
 	store := &mockStorage{data: map[string]*storage.RepoConfig{}}
-	asyncCfg := &AsyncRegisterConfig{TaskClient: nil}
-	app := NewApp("example.com", 300, store, nil, nil, asyncCfg, nil)
+	app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300))
 
 	srv := &http.Server{}
 	app.RegisterShutdownFunc(srv)

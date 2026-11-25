@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/markxp/govanityurls/contrib/github"
-	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -118,7 +117,7 @@ func TestOTELHandlerPropagation(t *testing.T) {
 			"/a/b": {Repo: "https://github.com/user/b", VCS: "git", Subdir: "b"},
 		}}
 		tp := &recordingTracerProvider{}
-		app := NewApp("example.com", 300, store, nil, []registry.Registry{&github.GithubRegistry{}}, nil, nil)
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(&github.Registry{}))
 		mux := http.NewServeMux()
 		app.RegisterHandlers(mux, WithOTELOptions(otelhttp.WithTracerProvider(tp)))
 
@@ -158,7 +157,7 @@ func TestOTELHandlerPropagation(t *testing.T) {
 	t.Run("GET /_admin/{path...} traces 401 middleware rejection with request path", func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
 		tp := &recordingTracerProvider{}
-		app := NewApp("example.com", 300, store, nil, nil, nil, nil)
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300))
 
 		var middlewareSawValidSpan bool
 		rejectAdminMW := func(next http.Handler) http.Handler {
@@ -205,8 +204,7 @@ func TestOTELHandlerPropagation(t *testing.T) {
 	t.Run("POST /_admin and POST /_internal/registerRepo set govanityurls.module.path", func(t *testing.T) {
 		store := &mockStorage{data: map[string]*storage.RepoConfig{}}
 		tp := &recordingTracerProvider{}
-		asyncCfg := &AsyncRegisterConfig{TaskClient: nil}
-		app := NewApp("example.com", 300, store, nil, []registry.Registry{&github.GithubRegistry{}}, asyncCfg, nil)
+		app := NewApp(store, WithHost("example.com"), WithCacheMaxAge(300), WithRegistries(&github.Registry{}), WithTaskSubmitter(&stubTaskSubmitter{}))
 
 		mux := http.NewServeMux()
 		app.RegisterHandlers(mux, WithOTELOptions(otelhttp.WithTracerProvider(tp)))

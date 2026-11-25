@@ -9,7 +9,7 @@ import (
 )
 
 // Middleware wraps an http.Handler with cross-cutting logic such as authentication.
-type Middleware func(http.Handler) http.Handler
+type Middleware = func(http.Handler) http.Handler
 
 type handlerOptions struct {
 	adminMiddleware    Middleware
@@ -69,7 +69,6 @@ func (app *App) publicHandlers() iter.Seq2[string, http.Handler] {
 	return maps.All(m)
 }
 
-// adminHandlers returns the sequence of un-instrumented admin route patterns and leaf handlers.
 func (app *App) adminHandlers() iter.Seq2[string, http.Handler] {
 	m := map[string]http.Handler{
 		"POST /_admin":          http.HandlerFunc(app.postRegisterRepoForm),
@@ -79,10 +78,9 @@ func (app *App) adminHandlers() iter.Seq2[string, http.Handler] {
 	return maps.All(m)
 }
 
-// internalHandlers returns the sequence of un-instrumented internal route patterns and leaf handlers.
 func (app *App) internalHandlers() iter.Seq2[string, http.Handler] {
 	m := make(map[string]http.Handler)
-	if app.asyncCfg != nil {
+	if app.taskSubmitter != nil {
 		m["POST /_internal/registerRepo"] = http.HandlerFunc(app.asyncRegisterRepo)
 	}
 	return maps.All(m)
@@ -102,7 +100,7 @@ func (app *App) RegisterHandlers(mux *http.ServeMux, opts ...HandlerOption) {
 		}
 	}
 
-	if cfg.adminMiddleware != nil && cfg.internalMiddleware == nil && app.asyncCfg != nil {
+	if cfg.adminMiddleware != nil && cfg.internalMiddleware == nil && app.taskSubmitter != nil {
 		panic("govanityurls: RegisterHandlers requires WithInternalMiddleware when async registration and WithAdminMiddleware are configured")
 	}
 
@@ -124,38 +122,5 @@ func (app *App) RegisterHandlers(mux *http.ServeMux, opts ...HandlerOption) {
 	}
 	for pattern, h := range app.internalHandlers() {
 		mux.Handle(pattern, instrumentRoute(pattern, internalMW(h), cfg.otelOpts...))
-	}
-}
-
-// GetPublicHandlers returns a sequence of OpenTelemetry-instrumented public handlers.
-// The string key uses Go 1.22+ http.ServeMux pattern syntax.
-//
-// Deprecated: Use [App.RegisterHandlers] instead.
-func (app *App) GetPublicHandlers() iter.Seq2[string, http.Handler] {
-	return func(yield func(string, http.Handler) bool) {
-		for pattern, h := range app.publicHandlers() {
-			if !yield(pattern, instrumentRoute(pattern, h)) {
-				return
-			}
-		}
-	}
-}
-
-// GetPrivateHandlers returns a sequence of OpenTelemetry-instrumented private handlers
-// (both admin and internal). The string key uses Go 1.22+ http.ServeMux pattern syntax.
-//
-// Deprecated: Use [App.RegisterHandlers] instead.
-func (app *App) GetPrivateHandlers() iter.Seq2[string, http.Handler] {
-	return func(yield func(string, http.Handler) bool) {
-		for pattern, h := range app.adminHandlers() {
-			if !yield(pattern, instrumentRoute(pattern, h)) {
-				return
-			}
-		}
-		for pattern, h := range app.internalHandlers() {
-			if !yield(pattern, instrumentRoute(pattern, h)) {
-				return
-			}
-		}
 	}
 }
