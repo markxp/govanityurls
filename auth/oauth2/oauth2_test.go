@@ -13,8 +13,11 @@ import (
 	"strings"
 	"testing"
 
+	"cloud.google.com/go/auth/credentials/idtoken"
 	"golang.org/x/oauth2"
 )
+
+var _ AttrLogger = (*slog.Logger)(nil)
 
 type mockLogger struct {
 	loggedMsgs []string
@@ -23,6 +26,8 @@ type mockLogger struct {
 func (m *mockLogger) LogAttrs(ctx context.Context, level slog.Level, msg string, attrs ...slog.Attr) {
 	m.loggedMsgs = append(m.loggedMsgs, msg)
 }
+
+func (m *mockLogger) WithGroup(name string) *slog.Logger { return slog.Default() }
 
 func signState(secret []byte, nonce string) string {
 	redirectB64 := base64.RawURLEncoding.EncodeToString([]byte(""))
@@ -98,14 +103,14 @@ func TestOAuth2_CallbackSuccess(t *testing.T) {
 		return tk, nil
 	}
 
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 		if token != "valid-id-token" {
 			return nil, errors.New("invalid token")
 		}
 		if audience != "test-client-id" {
 			return nil, errors.New("audience mismatch")
 		}
-		return &Payload{
+		return &idtoken.Payload{
 			Subject: "user-123",
 			Claims: map[string]any{
 				"email": "admin@example.com",
@@ -120,7 +125,7 @@ func TestOAuth2_CallbackSuccess(t *testing.T) {
 		"/_admin",
 		WithLogger(logger),
 		WithAllowedEmails([]string{"admin@example.com"}),
-		WithTokenExchanger(exchangeMock),
+		withTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
 	)
 
@@ -183,8 +188,8 @@ func TestOAuth2_CallbackUnauthorizedEmail(t *testing.T) {
 		return tk, nil
 	}
 
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Subject: "user-456",
 			Claims: map[string]any{
 				"email": "stranger@example.com",
@@ -199,7 +204,7 @@ func TestOAuth2_CallbackUnauthorizedEmail(t *testing.T) {
 		"/_admin",
 		WithLogger(logger),
 		WithAllowedEmails([]string{"admin@example.com"}),
-		WithTokenExchanger(exchangeMock),
+		withTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
 	)
 
@@ -268,11 +273,11 @@ func TestOAuth2_SessionCookieAuthSuccess(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 		if token != "session-token" {
 			return nil, errors.New("invalid session token")
 		}
-		return &Payload{
+		return &idtoken.Payload{
 			Claims: map[string]any{
 				"email": "employee@company.com",
 			},
@@ -315,8 +320,8 @@ func TestOAuth2_SessionCookieAuthDomainDenied(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Claims: map[string]any{
 				"email": "outsider@other.com",
 			},
@@ -353,7 +358,7 @@ func TestOAuth2_SessionCookieExpiredRedirect(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 		return nil, errors.New("token is expired")
 	}
 
@@ -404,11 +409,11 @@ func TestOAuth2_BearerTokenAuthSuccess(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 		if token != "service-account-id-token" {
 			return nil, errors.New("invalid id token")
 		}
-		return &Payload{
+		return &idtoken.Payload{
 			Claims: map[string]any{
 				"email": "sa@project.iam.gserviceaccount.com",
 			},
@@ -451,8 +456,8 @@ func TestOAuth2_CustomAuthCheck(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Claims: map[string]any{
 				"role": "super-admin",
 			},
@@ -465,7 +470,7 @@ func TestOAuth2_CustomAuthCheck(t *testing.T) {
 		"/_admin/login",
 		"/_admin",
 		WithLogger(logger),
-		WithAuthCheck(func(payload *Payload) bool {
+		WithAuthCheck(func(payload *idtoken.Payload) bool {
 			role, _ := payload.Claims["role"].(string)
 			return role == "super-admin"
 		}),
@@ -498,8 +503,8 @@ func TestOAuth2_CustomAuthCheckDenied(t *testing.T) {
 		RedirectURL:  "https://example.com/_admin/callback",
 	}
 	logger := &mockLogger{}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Claims: map[string]any{
 				"role": "normal-user",
 			},
@@ -512,7 +517,7 @@ func TestOAuth2_CustomAuthCheckDenied(t *testing.T) {
 		"/_admin/login",
 		"/_admin",
 		WithLogger(logger),
-		WithAuthCheck(func(payload *Payload) bool {
+		WithAuthCheck(func(payload *idtoken.Payload) bool {
 			role, _ := payload.Claims["role"].(string)
 			return role == "super-admin"
 		}),
@@ -546,8 +551,8 @@ func TestOAuth2_CustomPaths(t *testing.T) {
 		tok = tok.WithExtra(map[string]any{"id_token": "token"})
 		return tok, nil
 	}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Claims: map[string]any{"email": "admin@example.com"},
 		}, nil
 	}
@@ -559,7 +564,7 @@ func TestOAuth2_CustomPaths(t *testing.T) {
 		"/custom",
 		WithAllowedEmails([]string{"admin@example.com"}),
 		WithLogger(logger),
-		WithTokenExchanger(exchangeMock),
+		withTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
 	)
 
@@ -598,8 +603,8 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 		tok = tok.WithExtra(map[string]any{"id_token": "token"})
 		return tok, nil
 	}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Claims: map[string]any{"email": "admin@example.com"},
 		}, nil
 	}
@@ -611,7 +616,7 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 		"/_admin",
 		WithAllowedEmails([]string{"admin@example.com"}),
 		WithLogger(logger),
-		WithTokenExchanger(exchangeMock),
+		withTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
 	)
 
@@ -688,8 +693,8 @@ func TestOAuth2_EmptyAllowlistFailsClosed(t *testing.T) {
 		tk := &oauth2.Token{}
 		return tk.WithExtra(map[string]any{"id_token": "valid-id-token"}), nil
 	}
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Subject: "user-123",
 			Claims:  map[string]any{"email": "anyone@example.com"},
 		}, nil
@@ -701,7 +706,7 @@ func TestOAuth2_EmptyAllowlistFailsClosed(t *testing.T) {
 		"/_admin/login",
 		"/_admin",
 		WithLogger(logger),
-		WithTokenExchanger(exchangeMock),
+		withTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
 	)
 
@@ -742,8 +747,8 @@ func TestOAuth2_WhitespaceOnlyAllowlistFailsClosed(t *testing.T) {
 	logger := &mockLogger{}
 	secret := []byte("test-secret-key-32-bytes-long-!")
 
-	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
-		return &Payload{
+	validateJWTMock := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+		return &idtoken.Payload{
 			Subject: "user-123",
 			Claims:  map[string]any{"email": "anyone@example.com"},
 		}, nil
@@ -787,12 +792,12 @@ func TestOAuth2_MissingOrNonStringEmailDenied(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		payload *Payload
+		payload *idtoken.Payload
 	}{
 		{name: "nil payload", payload: nil},
-		{name: "missing email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{}}},
-		{name: "non-string email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{"email": 12345}}},
-		{name: "whitespace email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{"email": "   "}}},
+		{name: "missing email claim", payload: &idtoken.Payload{Subject: "sub", Claims: map[string]any{}}},
+		{name: "non-string email claim", payload: &idtoken.Payload{Subject: "sub", Claims: map[string]any{"email": 12345}}},
+		{name: "whitespace email claim", payload: &idtoken.Payload{Subject: "sub", Claims: map[string]any{"email": "   "}}},
 	}
 
 	for _, tc := range cases {
@@ -806,7 +811,7 @@ func TestOAuth2_MissingOrNonStringEmailDenied(t *testing.T) {
 				WithLogger(logger),
 				WithAllowedEmails([]string{"admin@example.com"}),
 				WithAllowedDomains([]string{"example.com"}),
-				WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
+				WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 					return tc.payload, nil
 				}),
 			)
@@ -847,8 +852,8 @@ func TestOAuth2_CaseInsensitiveAndTrimmedAllowlists(t *testing.T) {
 			"/_admin",
 			WithLogger(logger),
 			WithAllowedEmails([]string{"  Admin@Example.COM "}),
-			WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
-				return &Payload{
+			WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+				return &idtoken.Payload{
 					Subject: "sub-1",
 					Claims:  map[string]any{"email": " admin@example.com "},
 				}, nil
@@ -878,8 +883,8 @@ func TestOAuth2_CaseInsensitiveAndTrimmedAllowlists(t *testing.T) {
 			"/_admin",
 			WithLogger(logger),
 			WithAllowedDomains([]string{" Example.ORG "}),
-			WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
-				return &Payload{
+			WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
+				return &idtoken.Payload{
 					Subject: "sub-2",
 					Claims:  map[string]any{"email": "User@EXAMPLE.org"},
 				}, nil

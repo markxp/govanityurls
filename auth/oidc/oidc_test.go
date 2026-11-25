@@ -343,6 +343,8 @@ type capturedLog struct {
 	attrs map[string]string
 }
 
+var _ AttrLogger = (*slog.Logger)(nil)
+
 type mockLogger struct {
 	records []capturedLog
 }
@@ -354,6 +356,8 @@ func (l *mockLogger) LogAttrs(_ context.Context, level slog.Level, msg string, a
 	}
 	l.records = append(l.records, capturedLog{level: level, msg: msg, attrs: m})
 }
+
+func (l *mockLogger) WithGroup(name string) *slog.Logger { return slog.Default() }
 
 func TestOptionsAndLoggingAndErrors(t *testing.T) {
 	const testAudience = "https://go.example.com/_internal/registerRepo"

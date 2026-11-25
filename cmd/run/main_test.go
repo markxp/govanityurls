@@ -109,9 +109,9 @@ func TestCloudRunSetupApp(t *testing.T) {
 	allowedEmails := []string{"admin@example.com"}
 	allowedDomains := []string{"example.com"}
 
-	mockValidator := func(ctx context.Context, token, audience string) (*oo.Payload, error) {
+	mockValidator := func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 		if token == "valid-token" {
-			return &oo.Payload{
+			return &idtoken.Payload{
 				Subject: "admin",
 				Claims: map[string]any{
 					"email": "admin@example.com",
@@ -361,9 +361,9 @@ func TestCloudRunInternalOIDCRouting(t *testing.T) {
 		oo.WithAllowedEmails([]string{"admin@example.com"}),
 		oo.WithLogger(logger),
 		// Mirrors idtoken.Validate: the token is only valid for the audience it was minted for.
-		oo.WithJWTValidator(func(ctx context.Context, token, audience string) (*oo.Payload, error) {
+		oo.WithJWTValidator(func(ctx context.Context, token, audience string) (*idtoken.Payload, error) {
 			if token == "valid-admin-token" && audience == oauthConfig.ClientID {
-				return &oo.Payload{
+				return &idtoken.Payload{
 					Subject: "admin",
 					Claims:  map[string]any{"email": "admin@example.com", "email_verified": true},
 				}, nil

@@ -10,19 +10,29 @@ import (
 	"cloud.google.com/go/auth/credentials/idtoken"
 )
 
-type slogLimitedLogger interface {
+// AttrLogger defines the structured logging contract required by this package.
+//
+// It intentionally exposes LogAttrs instead of Printf-style or untyped ...any
+// methods so every log call carries a context.Context (for trace correlation),
+// an explicit slog.Level severity, and strictly typed slog.Attr key-value pairs
+// with no ambiguous arguments. WithGroup supports scoped attribute grouping.
+//
+// Any standard *slog.Logger (or compatible log/slog implementation providing
+// LogAttrs and WithGroup) satisfies AttrLogger directly.
+type AttrLogger interface {
 	LogAttrs(ctx context.Context, level slog.Level, msg string, attrs ...slog.Attr)
+	WithGroup(name string) *slog.Logger
 }
 
 // IAP validates IAP JWT tokens.
 type IAP struct {
 	audience    string
-	logger      slogLimitedLogger
+	logger      AttrLogger
 	validateJWT func(ctx context.Context, token, audience string) (*idtoken.Payload, error)
 }
 
 // NewIAP creates a new IAP validator with the specified audience and logger.
-func NewIAP(audience string, logger slogLimitedLogger) *IAP {
+func NewIAP(audience string, logger AttrLogger) *IAP {
 	if logger == nil {
 		logger = slog.Default()
 	}

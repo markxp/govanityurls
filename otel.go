@@ -12,9 +12,16 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// slogLimitedLogger is a limited logger interface for slog.Logger
-// It emphasizes the context of the process, and the severity of the logging record.
-type slogLimitedLogger interface {
+// AttrLogger defines the structured logging contract required by this package.
+//
+// It intentionally exposes LogAttrs instead of Printf-style or untyped ...any
+// methods so every log call carries a context.Context (for trace correlation),
+// an explicit slog.Level severity, and strictly typed slog.Attr key-value pairs
+// with no ambiguous arguments. WithGroup supports scoped attribute grouping.
+//
+// Any standard *slog.Logger (or compatible log/slog implementation providing
+// LogAttrs and WithGroup) satisfies AttrLogger directly.
+type AttrLogger interface {
 	LogAttrs(ctx context.Context, level slog.Level, msg string, attrs ...slog.Attr)
 	WithGroup(name string) *slog.Logger
 }

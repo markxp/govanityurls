@@ -11,6 +11,8 @@ import (
 	"cloud.google.com/go/auth/credentials/idtoken"
 )
 
+var _ AttrLogger = (*slog.Logger)(nil)
+
 type mockLogger struct {
 	loggedMsgs []string
 }
@@ -18,6 +20,8 @@ type mockLogger struct {
 func (m *mockLogger) LogAttrs(ctx context.Context, level slog.Level, msg string, attrs ...slog.Attr) {
 	m.loggedMsgs = append(m.loggedMsgs, msg)
 }
+
+func (m *mockLogger) WithGroup(name string) *slog.Logger { return slog.Default() }
 
 func TestIAP(t *testing.T) {
 	audience := "test-audience"

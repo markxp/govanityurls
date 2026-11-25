@@ -2,6 +2,7 @@ package govanityurls
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
+
+var _ AttrLogger = (*slog.Logger)(nil)
 
 type recordingTracerProvider struct {
 	noop.TracerProvider

@@ -18,11 +18,11 @@ import (
 	"cloud.google.com/go/firestore"
 	"github.com/markxp/govanityurls"
 	oo "github.com/markxp/govanityurls/auth/oauth2"
-	"github.com/markxp/govanityurls/auth/oauth2/google"
 	"github.com/markxp/govanityurls/auth/oidc"
 	"github.com/markxp/govanityurls/storage"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
+	"golang.org/x/oauth2/google"
 )
 
 // gcpTraceHandler wraps a slog.Handler to inject GCP-compatible trace and span IDs.
@@ -90,8 +90,14 @@ func main() {
 
 	// auth: we use OIDC
 
-	// 1. prepare standard oauth2.Config
-	var oauthConfig *oauth2.Config = google.OAuth2Config(clientID, clientSecret, redirectURL)
+	// 1. prepare standard oauth2.Config for Google OIDC
+	oauthConfig := &oauth2.Config{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RedirectURL:  redirectURL,
+		Scopes:       []string{"openid", "email"},
+		Endpoint:     google.Endpoint,
+	}
 
 	// 2. prepare the allow list for emails and domains (with limited whitelists)
 	var allowedEmails []string

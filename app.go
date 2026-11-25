@@ -51,7 +51,7 @@ type App struct {
 
 	// optional tools
 	asyncCfg *AsyncRegisterConfig
-	logger   slogLimitedLogger
+	logger   AttrLogger
 }
 
 // NewApp creates a new App which responds to Go's import meta tags.
@@ -61,8 +61,8 @@ type App struct {
 // The fallback parameter specifies an optional fallback registry checker.
 // The registries parameter is a slice of registries used to fix repository configurations.
 // The asyncCfg parameter specifies optional configuration for asynchronous registration.
-// The logger parameter specifies the slog limited logger to use.
-func NewApp(host string, cacheMaxAge int, store storage.Storage, fallback *FallbackConfig, registries []registry.Registry, asyncCfg *AsyncRegisterConfig, logger slogLimitedLogger) *App {
+// The logger parameter specifies the AttrLogger (e.g., *slog.Logger) to use.
+func NewApp(host string, cacheMaxAge int, store storage.Storage, fallback *FallbackConfig, registries []registry.Registry, asyncCfg *AsyncRegisterConfig, logger AttrLogger) *App {
 	// filter in default values for default config
 	if cacheMaxAge <= 0 {
 		cacheMaxAge = 300 // Default 5 minutes
