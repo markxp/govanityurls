@@ -50,7 +50,9 @@ func WithAllowedEmails(emails []string) Option {
 	return func(o *options) {
 		o.AllowedEmails = make(map[string]bool, len(emails))
 		for _, e := range emails {
-			o.AllowedEmails[e] = true
+			if normalized := strings.ToLower(strings.TrimSpace(e)); normalized != "" {
+				o.AllowedEmails[normalized] = true
+			}
 		}
 	}
 }
@@ -60,7 +62,9 @@ func WithAllowedDomains(domains []string) Option {
 	return func(o *options) {
 		o.AllowedDomains = make(map[string]bool, len(domains))
 		for _, d := range domains {
-			o.AllowedDomains[d] = true
+			if normalized := strings.ToLower(strings.TrimSpace(d)); normalized != "" {
+				o.AllowedDomains[normalized] = true
+			}
 		}
 	}
 }
@@ -215,14 +219,31 @@ func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandi
 		return string(redirectBytes), true
 	}
 
+	payloadSubject := func(payload *Payload) string {
+		if payload == nil {
+			return ""
+		}
+		return payload.Subject
+	}
+
 	isAuthorized := func(payload *Payload) bool {
 		if o.AuthCheck != nil {
 			return o.AuthCheck(payload)
 		}
 
-		email, _ := payload.Claims["email"].(string)
+		if payload == nil {
+			return false
+		}
+
+		// Fail closed if no emails, domains, or custom AuthCheck are configured.
+		if len(o.AllowedEmails) == 0 && len(o.AllowedDomains) == 0 {
+			return false
+		}
+
+		rawEmail, _ := payload.Claims["email"].(string)
+		email := strings.ToLower(strings.TrimSpace(rawEmail))
 		if email == "" {
-			return len(o.AllowedEmails) == 0 && len(o.AllowedDomains) == 0
+			return false
 		}
 
 		if len(o.AllowedEmails) > 0 && o.AllowedEmails[email] {
@@ -238,11 +259,7 @@ func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandi
 			}
 		}
 
-		if len(o.AllowedEmails) > 0 || len(o.AllowedDomains) > 0 {
-			return false
-		}
-
-		return true
+		return false
 	}
 
 	login = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -330,7 +347,7 @@ func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandi
 		}
 
 		if !isAuthorized(payload) {
-			o.Logger.LogAttrs(r.Context(), slog.LevelWarn, "OAuth access denied during callback: unauthorized identity", slog.String("sub", payload.Subject))
+			o.Logger.LogAttrs(r.Context(), slog.LevelWarn, "OAuth access denied during callback: unauthorized identity", slog.String("sub", payloadSubject(payload)))
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
@@ -411,7 +428,7 @@ func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandi
 			}
 
 			if !isAuthorized(payload) {
-				o.Logger.LogAttrs(r.Context(), slog.LevelWarn, "OAuth access denied: unauthorized identity", slog.String("sub", payload.Subject))
+				o.Logger.LogAttrs(r.Context(), slog.LevelWarn, "OAuth access denied: unauthorized identity", slog.String("sub", payloadSubject(payload)))
 				http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 				return
 			}

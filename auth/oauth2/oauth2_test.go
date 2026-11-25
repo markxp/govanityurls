@@ -548,7 +548,7 @@ func TestOAuth2_CustomPaths(t *testing.T) {
 	}
 	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
 		return &Payload{
-			Claims: map[string]any{},
+			Claims: map[string]any{"email": "admin@example.com"},
 		}, nil
 	}
 
@@ -557,6 +557,7 @@ func TestOAuth2_CustomPaths(t *testing.T) {
 		secret,
 		"/custom/login",
 		"/custom",
+		WithAllowedEmails([]string{"admin@example.com"}),
 		WithLogger(logger),
 		WithTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
@@ -599,7 +600,7 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 	}
 	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
 		return &Payload{
-			Claims: map[string]any{},
+			Claims: map[string]any{"email": "admin@example.com"},
 		}, nil
 	}
 
@@ -608,6 +609,7 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 		secret,
 		"/_admin/login",
 		"/_admin",
+		WithAllowedEmails([]string{"admin@example.com"}),
 		WithLogger(logger),
 		WithTokenExchanger(exchangeMock),
 		WithJWTValidator(validateJWTMock),
@@ -671,6 +673,232 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 	if fallbackLoc != "/_admin" {
 		t.Errorf("expected open redirect to fall back to defaultLandingPath /_admin, got %q", fallbackLoc)
 	}
+}
+
+func TestOAuth2_EmptyAllowlistFailsClosed(t *testing.T) {
+	oauthConfig := &oauth2.Config{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "https://example.com/_admin/callback",
+	}
+	logger := &mockLogger{}
+	secret := []byte("test-secret-key-32-bytes-long-!")
+
+	exchangeMock := func(ctx context.Context, code string) (*oauth2.Token, error) {
+		tk := &oauth2.Token{}
+		return tk.WithExtra(map[string]any{"id_token": "valid-id-token"}), nil
+	}
+	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+		return &Payload{
+			Subject: "user-123",
+			Claims:  map[string]any{"email": "anyone@example.com"},
+		}, nil
+	}
+
+	middleware, _, callbackHandler := New(
+		oauthConfig,
+		secret,
+		"/_admin/login",
+		"/_admin",
+		WithLogger(logger),
+		WithTokenExchanger(exchangeMock),
+		WithJWTValidator(validateJWTMock),
+	)
+
+	// Callback must return 403 Forbidden when no allowlist or AuthCheck is configured.
+	stateVal := signState(secret, "emptyallow")
+	cbReq := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+stateVal, nil)
+	cbReq.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	cbRR := httptest.NewRecorder()
+	callbackHandler.ServeHTTP(cbRR, cbReq)
+	if cbRR.Code != http.StatusForbidden {
+		t.Errorf("expected callback status 403 when allowlists are empty, got %d", cbRR.Code)
+	}
+
+	// Middleware with valid Bearer token must also fail closed with 403 Forbidden.
+	nextCalled := false
+	protected := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nextCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	mwReq := httptest.NewRequest("GET", "/_admin", nil)
+	mwReq.Header.Set("Authorization", "Bearer valid-id-token")
+	mwRR := httptest.NewRecorder()
+	protected.ServeHTTP(mwRR, mwReq)
+	if mwRR.Code != http.StatusForbidden {
+		t.Errorf("expected middleware status 403 when allowlists are empty, got %d", mwRR.Code)
+	}
+	if nextCalled {
+		t.Error("expected inner handler not to be called when allowlists are empty")
+	}
+}
+
+func TestOAuth2_WhitespaceOnlyAllowlistFailsClosed(t *testing.T) {
+	oauthConfig := &oauth2.Config{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "https://example.com/_admin/callback",
+	}
+	logger := &mockLogger{}
+	secret := []byte("test-secret-key-32-bytes-long-!")
+
+	validateJWTMock := func(ctx context.Context, token, audience string) (*Payload, error) {
+		return &Payload{
+			Subject: "user-123",
+			Claims:  map[string]any{"email": "anyone@example.com"},
+		}, nil
+	}
+
+	middleware, _, _ := New(
+		oauthConfig,
+		secret,
+		"/_admin/login",
+		"/_admin",
+		WithLogger(logger),
+		WithAllowedEmails([]string{"", "   "}),
+		WithAllowedDomains([]string{"", "\t"}),
+		WithJWTValidator(validateJWTMock),
+	)
+
+	nextCalled := false
+	protected := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		nextCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest("GET", "/_admin", nil)
+	req.Header.Set("Authorization", "Bearer valid-id-token")
+	rr := httptest.NewRecorder()
+	protected.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Errorf("expected status 403 for whitespace-only allowlists, got %d", rr.Code)
+	}
+	if nextCalled {
+		t.Error("expected inner handler not to be called for whitespace-only allowlists")
+	}
+}
+
+func TestOAuth2_MissingOrNonStringEmailDenied(t *testing.T) {
+	oauthConfig := &oauth2.Config{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "https://example.com/_admin/callback",
+	}
+	secret := []byte("test-secret-key-32-bytes-long-!")
+
+	cases := []struct {
+		name    string
+		payload *Payload
+	}{
+		{name: "nil payload", payload: nil},
+		{name: "missing email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{}}},
+		{name: "non-string email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{"email": 12345}}},
+		{name: "whitespace email claim", payload: &Payload{Subject: "sub", Claims: map[string]any{"email": "   "}}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &mockLogger{}
+			middleware, _, _ := New(
+				oauthConfig,
+				secret,
+				"/_admin/login",
+				"/_admin",
+				WithLogger(logger),
+				WithAllowedEmails([]string{"admin@example.com"}),
+				WithAllowedDomains([]string{"example.com"}),
+				WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
+					return tc.payload, nil
+				}),
+			)
+
+			nextCalled := false
+			protected := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				nextCalled = true
+				w.WriteHeader(http.StatusOK)
+			}))
+			req := httptest.NewRequest("GET", "/_admin", nil)
+			req.Header.Set("Authorization", "Bearer valid-id-token")
+			rr := httptest.NewRecorder()
+			protected.ServeHTTP(rr, req)
+			if rr.Code != http.StatusForbidden {
+				t.Errorf("expected status 403, got %d", rr.Code)
+			}
+			if nextCalled {
+				t.Error("expected inner handler not to be called")
+			}
+		})
+	}
+}
+
+func TestOAuth2_CaseInsensitiveAndTrimmedAllowlists(t *testing.T) {
+	oauthConfig := &oauth2.Config{
+		ClientID:     "test-client-id",
+		ClientSecret: "test-client-secret",
+		RedirectURL:  "https://example.com/_admin/callback",
+	}
+	secret := []byte("test-secret-key-32-bytes-long-!")
+
+	t.Run("normalized allowed email", func(t *testing.T) {
+		logger := &mockLogger{}
+		middleware, _, _ := New(
+			oauthConfig,
+			secret,
+			"/_admin/login",
+			"/_admin",
+			WithLogger(logger),
+			WithAllowedEmails([]string{"  Admin@Example.COM "}),
+			WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
+				return &Payload{
+					Subject: "sub-1",
+					Claims:  map[string]any{"email": " admin@example.com "},
+				}, nil
+			}),
+		)
+
+		nextCalled := false
+		protected := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			nextCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest("GET", "/_admin", nil)
+		req.Header.Set("Authorization", "Bearer valid-id-token")
+		rr := httptest.NewRecorder()
+		protected.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || !nextCalled {
+			t.Errorf("expected status 200 and handler execution, got %d (called=%v)", rr.Code, nextCalled)
+		}
+	})
+
+	t.Run("normalized allowed domain", func(t *testing.T) {
+		logger := &mockLogger{}
+		middleware, _, _ := New(
+			oauthConfig,
+			secret,
+			"/_admin/login",
+			"/_admin",
+			WithLogger(logger),
+			WithAllowedDomains([]string{" Example.ORG "}),
+			WithJWTValidator(func(ctx context.Context, token, audience string) (*Payload, error) {
+				return &Payload{
+					Subject: "sub-2",
+					Claims:  map[string]any{"email": "User@EXAMPLE.org"},
+				}, nil
+			}),
+		)
+
+		nextCalled := false
+		protected := middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			nextCalled = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest("GET", "/_admin", nil)
+		req.Header.Set("Authorization", "Bearer valid-id-token")
+		rr := httptest.NewRecorder()
+		protected.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || !nextCalled {
+			t.Errorf("expected status 200 and handler execution, got %d (called=%v)", rr.Code, nextCalled)
+		}
+	})
 }
 
 func getCookie(cookies []*http.Cookie, name string) *http.Cookie {
