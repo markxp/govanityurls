@@ -1,3 +1,5 @@
+// Package oidc provides HTTP middleware for validating Google OIDC Bearer
+// tokens (such as outbound Cloud Tasks HTTP requests).
 package oidc
 
 import (
@@ -54,7 +56,9 @@ func WithLogger(logger AttrLogger) Option {
 	}
 }
 
-// WithJWTValidator overrides the JWT validation function (primarily for testing; ignored if nil).
+// WithJWTValidator overrides the JWT validation function used to verify Bearer
+// tokens against audience (defaults to idtoken.Validate; primarily intended for
+// testing and ignored if nil).
 func WithJWTValidator(fn func(ctx context.Context, token, audience string) (*idtoken.Payload, error)) Option {
 	return func(v *validator) {
 		if fn != nil {
@@ -85,8 +89,13 @@ func newValidator(audience string, allowedEmails []string, opts ...Option) *vali
 	return v
 }
 
-// New returns an HTTP middleware that validates Google OIDC Bearer tokens (e.g. Cloud Tasks)
-// against audience and allowedEmails. Both audience and allowedEmails fail closed if empty.
+// New returns an HTTP middleware that validates "Authorization: Bearer <token>"
+// Google OIDC ID tokens against audience and allowedEmails.
+//
+// Requests fail closed with 401 Unauthorized when audience or allowedEmails is
+// empty/whitespace, the Bearer token is missing or fails signature validation,
+// the issuer is not Google ("https://accounts.google.com" or "accounts.google.com"),
+// or the token lacks a verified email in allowedEmails.
 func New(audience string, allowedEmails []string, opts ...Option) Middleware {
 	return newValidator(audience, allowedEmails, opts...).middleware
 }

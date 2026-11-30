@@ -45,8 +45,14 @@ func WithLogger(logger govanityurls.AttrLogger) Option {
 	}
 }
 
-// NewSubmitter creates a [govanityurls.TaskSubmitter] backed by Google Cloud Tasks.
-// It returns an error if client is nil, queuePath is empty, or targetURL is empty.
+// NewSubmitter creates a [govanityurls.TaskSubmitter] that enqueues JSON POST
+// requests to queuePath targeting targetURL.
+//
+// When serviceAccountEmail is non-empty, each Cloud Task attaches a Google OIDC
+// token stamped for the configured audience (defaulting to targetURL unless
+// overridden via [WithAudience]); when empty, tasks are enqueued without an OIDC
+// Authorization header. NewSubmitter returns an error if client is nil or
+// queuePath or targetURL is empty/whitespace.
 func NewSubmitter(client *gcloudtasks.Client, queuePath, targetURL, serviceAccountEmail string, opts ...Option) (govanityurls.TaskSubmitter, error) {
 	if client == nil {
 		return nil, errors.New("cloudtasks: client must not be nil")

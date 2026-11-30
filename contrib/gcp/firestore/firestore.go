@@ -28,8 +28,10 @@ type store struct {
 	collection string
 }
 
-// NewStorage creates a Google Cloud Firestore-backed [storage.Storage] for collection.
-// It returns an error if client is nil or collection is empty.
+// NewStorage creates a Google Cloud Firestore-backed [storage.Storage] targeting
+// collection. Module paths are stored using URL-escaped document IDs (with
+// leading "/" stripped). It returns an error if client is nil or collection is
+// empty/whitespace.
 func NewStorage(client *cloudfr.Client, collection string) (storage.Storage, error) {
 	if client == nil {
 		return nil, errors.New("firestore: client must not be nil")

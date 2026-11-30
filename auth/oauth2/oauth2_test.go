@@ -66,7 +66,7 @@ func TestOAuth2_LoginRedirect(t *testing.T) {
 	cookies := rr.Result().Cookies()
 	var stateCookie *http.Cookie
 	for _, c := range cookies {
-		if c.Name == "oauth_state" {
+		if c.Name == stateCookieName {
 			stateCookie = c
 			break
 		}
@@ -131,7 +131,7 @@ func TestOAuth2_CallbackSuccess(t *testing.T) {
 
 	stateVal := signState(secret, "mystate")
 	req := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+stateVal, nil)
-	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 
 	rr := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(rr, req)
@@ -153,7 +153,7 @@ func TestOAuth2_CallbackSuccess(t *testing.T) {
 		if c.Name == "session" {
 			sessionCookie = c
 		}
-		if c.Name == "oauth_state" {
+		if c.Name == stateCookieName {
 			deletedStateCookie = c
 		}
 	}
@@ -210,7 +210,7 @@ func TestOAuth2_CallbackUnauthorizedEmail(t *testing.T) {
 
 	stateVal := signState(secret, "mystate")
 	req := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+stateVal, nil)
-	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 
 	rr := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(rr, req)
@@ -233,7 +233,7 @@ func TestOAuth2_CallbackStateMismatch(t *testing.T) {
 
 	stateVal := signState(secret, "mystate")
 	req := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state=wrongstate", nil)
-	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 
 	rr := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(rr, req)
@@ -256,7 +256,7 @@ func TestOAuth2_CallbackInvalidSignature(t *testing.T) {
 
 	stateVal := "mystate.invalidsignaturehere"
 	req := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+stateVal, nil)
-	req.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 
 	rr := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(rr, req)
@@ -578,7 +578,7 @@ func TestOAuth2_CustomPaths(t *testing.T) {
 
 	stateVal := signState(secret, "mystate")
 	req2 := httptest.NewRequest("GET", "/custom/callback?code=code&state="+stateVal, nil)
-	req2.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	req2.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 	rr2 := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(rr2, req2)
 
@@ -639,7 +639,7 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 	loginRR := httptest.NewRecorder()
 	loginHandler.ServeHTTP(loginRR, loginReq)
 
-	stateCookie := getCookie(loginRR.Result().Cookies(), "oauth_state")
+	stateCookie := getCookie(loginRR.Result().Cookies(), stateCookieName)
 	if stateCookie == nil {
 		t.Fatal("expected oauth_state cookie to be set")
 	}
@@ -667,7 +667,7 @@ func TestOAuth2_DynamicRedirect(t *testing.T) {
 	badStateVal := "badstate." + redirectB64 + "." + sig
 
 	maliciousReq := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+badStateVal, nil)
-	maliciousReq.AddCookie(&http.Cookie{Name: "oauth_state", Value: badStateVal})
+	maliciousReq.AddCookie(&http.Cookie{Name: stateCookieName, Value: badStateVal})
 	maliciousRR := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(maliciousRR, maliciousReq)
 
@@ -713,7 +713,7 @@ func TestOAuth2_EmptyAllowlistFailsClosed(t *testing.T) {
 	// Callback must return 403 Forbidden when no allowlist or AuthCheck is configured.
 	stateVal := signState(secret, "emptyallow")
 	cbReq := httptest.NewRequest("GET", "/_admin/callback?code=auth-code&state="+stateVal, nil)
-	cbReq.AddCookie(&http.Cookie{Name: "oauth_state", Value: stateVal})
+	cbReq.AddCookie(&http.Cookie{Name: stateCookieName, Value: stateVal})
 	cbRR := httptest.NewRecorder()
 	callbackHandler.ServeHTTP(cbRR, cbReq)
 	if cbRR.Code != http.StatusForbidden {

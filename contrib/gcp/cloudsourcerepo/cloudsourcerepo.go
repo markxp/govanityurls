@@ -35,6 +35,15 @@ var (
 
 // Registry implements [registry.Registry] and [registry.FallbackResolver] for
 // Google Cloud Source Repositories.
+//
+// When used as a [registry.Registry] (Match and Normalize), it parses the GCP
+// project and repository directly from any HTTPS Cloud Source Repositories git
+// or Cloud Console URL and generates "go-source" Display URL templates using the
+// branch configured via [WithBranch] (default "main").
+//
+// When used as a [registry.FallbackResolver] (Resolve), it queries the GCP
+// project configured in [NewRegistry] for missing module roots and normalizes the
+// discovered repository clone URL using the same configured static branch.
 type Registry struct {
 	svc       *sourcerepo.Service
 	projectID string
@@ -49,8 +58,9 @@ type config struct {
 // Option configures a Google Cloud Source Repositories [Registry].
 type Option func(*config)
 
-// WithBranch overrides the default branch name ("main") used in generated
-// go-source Display URL templates.
+// WithBranch overrides the default static branch name ("main") interpolated into
+// generated "go-source" Display URL templates by both [Registry.Normalize] and
+// [Registry.Resolve].
 func WithBranch(branch string) Option {
 	return func(c *config) {
 		c.branch = strings.TrimSpace(branch)
@@ -65,8 +75,23 @@ func WithClientOptions(opts ...option.ClientOption) Option {
 }
 
 // NewRegistry creates a validated Google Cloud Source Repositories [Registry] and
-// fallback resolver for projectID. It returns an error immediately if projectID is
-// empty/malformed, the configured branch is invalid, or the CSR API client fails to initialize.
+// [registry.FallbackResolver].
+//
+// How projectID and branch are resolved:
+//   - projectID is trimmed and validated upfront. In [Registry.Resolve]
+//     (used when a vanity path is missing from primary storage), it determines
+//     the GCP project queried via the CSR v1 API ("projects/<projectID>/repos/<moduleName>").
+//     In [Registry.Match] and [Registry.Normalize], the project ID is parsed from
+//     each input URL rather than restricting to projectID.
+//   - branch defaults to "main" and can be overridden with [WithBranch]. Because
+//     the CSR v1 projects.repos.get endpoint does not report a repository's
+//     default branch, [Registry.Resolve] passes the returned clone URL through
+//     [Registry.Normalize], interpolating this static branch into the generated
+//     "go-source" Display templates.
+//
+// NewRegistry returns an error immediately if projectID is empty or malformed,
+// the configured branch is empty or contains whitespace or ":", or initializing
+// the Cloud Source Repositories API client fails.
 func NewRegistry(ctx context.Context, projectID string, opts ...Option) (*Registry, error) {
 	projectID = strings.TrimSpace(projectID)
 	if !isCleanSegment(projectID) {

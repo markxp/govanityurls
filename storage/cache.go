@@ -14,7 +14,10 @@ type inMemoryCache struct {
 	next  Storage
 }
 
-// NewInMemoryCache wraps next with an in-memory LRU cache bounded by size and ttl.
+// NewInMemoryCache wraps next with an LRU read-through cache bounded by size
+// entries and entry lifetime ttl. Both hits and missing lookups (nil configs) are
+// cached; Set writes through to next before updating the cache, Delete evicts the
+// entry after removing it from next, and Close purges cached entries before closing next.
 func NewInMemoryCache(size int, ttl time.Duration, next Storage) Storage {
 	cache := expirable.NewLRU[string, *RepoConfig](size, nil, ttl)
 	return &inMemoryCache{

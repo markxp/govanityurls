@@ -1,3 +1,5 @@
+// Package gcplog provides a structured log/slog handler that correlates logs
+// with Google Cloud Trace spans.
 package gcplog
 
 import (

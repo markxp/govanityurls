@@ -41,7 +41,9 @@ type App struct {
 }
 
 // NewApp creates a new App backed by store and configured via functional AppOptions.
-// It panics if store is nil.
+// By default cacheMaxAge is 300 seconds, host falls back to the request Host header,
+// logger defaults to slog.Default(), and no provider registries are registered
+// unless supplied via WithRegistries. It panics if store is nil.
 func NewApp(store storage.Storage, opts ...AppOption) *App {
 	if store == nil {
 		panic("govanityurls: NewApp requires a non-nil storage.Storage")
@@ -63,7 +65,8 @@ func NewApp(store storage.Storage, opts ...AppOption) *App {
 	return app
 }
 
-// RegisterShutdownFunc registers storage and task-submitter cleanup on HTTP server shutdown.
+// RegisterShutdownFunc registers storage and optional task-submitter Close calls
+// on s via http.Server.RegisterOnShutdown.
 func (app *App) RegisterShutdownFunc(s *http.Server) {
 	s.RegisterOnShutdown(func() {
 		if err := app.storage.Close(context.TODO()); err != nil {
@@ -163,14 +166,25 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 	span.SetAttributes(attrs...)
 
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", app.cacheMaxAge))
+	importPath := app.derivedHost(r) + "/" + modulePath
+	if isGoGet {
+		if err := RenderGoGetMeta(w, GoGetMeta{
+			Import:  importPath,
+			VCS:     config.VCS,
+			Repo:    config.Repo,
+			Subdir:  config.Subdir,
+			Display: config.Display,
+		}); err != nil {
+			app.logger.LogAttrs(ctx, slog.LevelError, "Failed to render go-get meta tags", slog.Any("error", err))
+			http.Error(w, "cannot render the page", http.StatusInternalServerError)
+		}
+		return
+	}
+
 	if err := ui.RenderVanityPage(w, ui.VanityPageData{
-		Import:  app.derivedHost(r) + "/" + modulePath,
+		Import:  importPath,
 		Subpath: subpath,
 		Repo:    config.Repo,
-		Display: config.Display,
-		VCS:     config.VCS,
-		Subdir:  config.Subdir,
-		IsGoGet: isGoGet,
 	}); err != nil {
 		app.logger.LogAttrs(ctx, slog.LevelError, "Failed to render vanity page", slog.Any("error", err))
 		http.Error(w, "cannot render the page", http.StatusInternalServerError)

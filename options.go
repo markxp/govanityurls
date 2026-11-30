@@ -5,14 +5,17 @@ import "github.com/markxp/govanityurls/registry"
 // AppOption configures a govanityurls App constructed with NewApp.
 type AppOption func(*App)
 
-// WithHost sets the vanity import host name rendered in index, admin, and meta tag pages.
+// WithHost sets the vanity import host name rendered in index, admin, go-get
+// meta tag, and browser landing pages. When empty (the default), each request's
+// HTTP Host header is used instead.
 func WithHost(host string) AppOption {
 	return func(app *App) {
 		app.host = host
 	}
 }
 
-// WithCacheMaxAge sets the public Cache-Control max-age in seconds (ignored if <= 0).
+// WithCacheMaxAge sets the public Cache-Control max-age header value in seconds
+// for vanity URL and 404 responses (defaults to 300; values <= 0 are ignored).
 func WithCacheMaxAge(seconds int) AppOption {
 	return func(app *App) {
 		if seconds > 0 {
@@ -22,7 +25,8 @@ func WithCacheMaxAge(seconds int) AppOption {
 }
 
 // WithFallback configures a fallback repository resolver invoked when an import path
-// is missing from primary storage (ignored if resolver is nil).
+// is missing from primary storage (ignored if resolver is nil). Resolved configs
+// are validated through registered providers and persisted back to storage.
 func WithFallback(resolver registry.FallbackResolver) AppOption {
 	return func(app *App) {
 		if resolver != nil {
@@ -31,7 +35,10 @@ func WithFallback(resolver registry.FallbackResolver) AppOption {
 	}
 }
 
-// WithRegistries registers additional VCS metadata normalization providers on the App fixer.
+// WithRegistries appends source-hosting metadata providers used to match and
+// normalize repository configurations during /_admin, /_internal/registerRepo,
+// and fallback resolution (evaluated in registration order; nil entries are
+// ignored). No providers are registered by default.
 func WithRegistries(registries ...registry.Registry) AppOption {
 	return func(app *App) {
 		for _, reg := range registries {
@@ -40,14 +47,17 @@ func WithRegistries(registries ...registry.Registry) AppOption {
 	}
 }
 
-// WithTaskSubmitter configures asynchronous repository registration via submitter.
+// WithTaskSubmitter configures asynchronous write-back of repository configurations
+// via submitter. When nil (the default), registrations write synchronously to
+// storage; when task submission fails at runtime, writes fall back to storage.Set.
 func WithTaskSubmitter(submitter TaskSubmitter) AppOption {
 	return func(app *App) {
 		app.taskSubmitter = submitter
 	}
 }
 
-// WithLogger sets a custom AttrLogger for request and shutdown logging (ignored if nil).
+// WithLogger sets a custom AttrLogger for request and shutdown logging
+// (ignored if nil; defaults to slog.Default()).
 func WithLogger(logger AttrLogger) AppOption {
 	return func(app *App) {
 		if logger != nil {

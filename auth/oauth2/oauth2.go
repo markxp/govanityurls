@@ -1,3 +1,5 @@
+// Package oauth2 provides Google OAuth2/OIDC login, callback, and session
+// authentication middleware for protecting administrative HTTP endpoints.
 package oauth2
 
 import (
@@ -11,6 +13,11 @@ import (
 	"golang.org/x/oauth2"
 )
 
+const (
+	defaultSessionCookieName = "session"
+	stateCookieName          = "oauth_state"
+)
+
 // Middleware is an HTTP middleware function.
 type Middleware = func(http.Handler) http.Handler
 
@@ -22,9 +29,28 @@ type authenticator struct {
 	defaultLandingPath string
 }
 
-// New creates an OAuth2/OIDC middleware together with login and callback handlers.
-// The stateSecret parameter must be a cryptographically secure key (ideally 32 bytes)
-// used to sign and verify OAuth2 state tokens across all serving instances.
+// New creates an OAuth2/OIDC authentication middleware together with login and
+// callback HTTP handlers:
+//   - m authenticates incoming requests via an "Authorization: Bearer <token>"
+//     header or signed-in ID token session cookie (defaulting to "session",
+//     overridable with WithCookieName), validates the ID token against
+//     oauthConfig.ClientID, and checks authorization via WithAuthCheck or
+//     WithAllowedEmails / WithAllowedDomains (failing closed with 403 Forbidden
+//     if no authorization rule matches or no allowlist is configured).
+//     Unauthenticated GET requests redirect to loginPath with a "?redirect="
+//     query parameter; non-GET requests receive 401 Unauthorized.
+//   - login initiates the OAuth2 Authorization Code flow, storing an HMAC-signed
+//     CSRF state token in a 5-minute HttpOnly cookie ("oauth_state") and
+//     redirecting to oauthConfig.AuthCodeURL.
+//   - callback verifies the "oauth_state" cookie and query parameter, exchanges
+//     the authorization code for an ID token, authorizes the user, sets a 24-hour
+//     HttpOnly session cookie, and redirects to the validated original path or
+//     defaultLandingPath.
+//
+// stateSecret must be a non-empty cryptographically secure key (ideally at
+// least 32 bytes) shared across all serving instances so login and callback
+// requests can be verified across instances. New panics if oauthConfig is nil or
+// stateSecret is empty.
 func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandingPath string, opts ...Option) (m Middleware, login http.Handler, callback http.Handler) {
 	if oauthConfig == nil {
 		panic("oauth2: oauthConfig must not be nil")
@@ -34,7 +60,7 @@ func New(oauthConfig *oauth2.Config, stateSecret []byte, loginPath, defaultLandi
 	}
 
 	o := &options{
-		CookieName:  "session",
+		CookieName:  defaultSessionCookieName,
 		StateSecret: stateSecret,
 		Logger:      slog.Default(),
 		validateJWT: idtoken.Validate,
@@ -81,7 +107,7 @@ func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
 	state := a.signer.generate(redirect)
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     "oauth_state",
+		Name:     stateCookieName,
 		Value:    state,
 		Path:     "/",
 		MaxAge:   300, // 5 minutes
@@ -94,7 +120,7 @@ func (a *authenticator) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *authenticator) handleCallback(w http.ResponseWriter, r *http.Request) {
-	cookie, err := r.Cookie("oauth_state")
+	cookie, err := r.Cookie(stateCookieName)
 	if err != nil || cookie.Value == "" {
 		a.opts.Logger.LogAttrs(r.Context(), slog.LevelWarn, "OAuth callback failed: state cookie missing")
 		http.Error(w, "State invalid or expired", http.StatusBadRequest)
@@ -102,7 +128,7 @@ func (a *authenticator) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.SetCookie(w, &http.Cookie{
-		Name:   "oauth_state",
+		Name:   stateCookieName,
 		Value:  "",
 		Path:   "/",
 		MaxAge: -1,

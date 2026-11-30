@@ -34,16 +34,16 @@ func TestFixer_VCSValidation(t *testing.T) {
 	tests := []struct {
 		name    string
 		vcs     string
-		wantErr bool
+		wantErr error
 	}{
-		{"valid git", "git", false},
-		{"valid hg", "hg", false},
-		{"valid svn", "svn", false},
-		{"valid bzr", "bzr", false},
-		{"valid fossil", "fossil", false},
-		{"valid mod", "mod", false},
-		{"invalid vcs", "invalid", true},
-		{"empty vcs", "", true},
+		{"valid git", "git", nil},
+		{"valid hg", "hg", nil},
+		{"valid svn", "svn", nil},
+		{"valid bzr", "bzr", nil},
+		{"valid fossil", "fossil", nil},
+		{"valid mod", "mod", nil},
+		{"invalid vcs", "invalid", ErrUnknownVCS},
+		{"empty vcs", "", ErrVCSRequired},
 	}
 
 	for _, tt := range tests {
@@ -55,12 +55,13 @@ func TestFixer_VCSValidation(t *testing.T) {
 				Display: "home dir file",
 			}
 			_, err := fixer.Fix(config)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("Fix() error = %v, wantErr %v", err, tt.wantErr)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("Fix() error = %v, want %v", err, tt.wantErr)
 			}
 
-			if tt.vcs != "" && vcsRe.MatchString(tt.vcs) == tt.wantErr {
-				t.Errorf("vcsRe.MatchString(%q) = %v, want %v", tt.vcs, !tt.wantErr, !tt.wantErr)
+			wantFail := tt.wantErr != nil
+			if tt.vcs != "" && vcsRe.MatchString(tt.vcs) == wantFail {
+				t.Errorf("vcsRe.MatchString(%q) = %v, want %v", tt.vcs, !wantFail, !wantFail)
 			}
 		})
 	}
@@ -115,26 +116,29 @@ func TestFixer_NormalizeAndValidation(t *testing.T) {
 	t.Run("validation errors", func(t *testing.T) {
 		fixer := New()
 		cases := []struct {
-			name string
-			cfg  *storage.RepoConfig
+			name    string
+			cfg     *storage.RepoConfig
+			wantErr error
 		}{
-			{name: "nil config", cfg: nil},
-			{name: "empty repo", cfg: &storage.RepoConfig{}},
-			{name: "invalid URL", cfg: &storage.RepoConfig{Repo: "not-a-url"}},
-			{name: "non-https repo", cfg: &storage.RepoConfig{Repo: "http://other.example/repo", VCS: "git", Display: "a b c"}},
-			{name: "repo with whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/my repo", VCS: "git", Display: "a b c"}},
-			{name: "missing display", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git"}},
-			{name: "display fewer than 3 fields", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "home dir"}},
-			{name: "subdir parent traversal", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "../evil"}},
-			{name: "subdir dot segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "pkg/."}},
-			{name: "subdir whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a b"}},
-			{name: "subdir empty segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a//b"}},
-			{name: "subdir backslash", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: `a\b`}},
+			{name: "nil config", cfg: nil, wantErr: ErrNilConfig},
+			{name: "empty repo", cfg: &storage.RepoConfig{}, wantErr: ErrRepoRequired},
+			{name: "invalid URL", cfg: &storage.RepoConfig{Repo: "not-a-url"}, wantErr: ErrInvalidRepoURL},
+			{name: "malformed URL", cfg: &storage.RepoConfig{Repo: "https://[::1"}, wantErr: ErrInvalidRepoURL},
+			{name: "non-https repo", cfg: &storage.RepoConfig{Repo: "http://other.example/repo", VCS: "git", Display: "a b c"}, wantErr: ErrInvalidRepoFormat},
+			{name: "repo with whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/my repo", VCS: "git", Display: "a b c"}, wantErr: ErrInvalidRepoFormat},
+			{name: "missing display", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git"}, wantErr: ErrDisplayRequired},
+			{name: "display fewer than 3 fields", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "home dir"}, wantErr: ErrInvalidDisplayFormat},
+			{name: "subdir parent traversal", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "../evil"}, wantErr: ErrSubdirInvalidSegment},
+			{name: "subdir dot segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "pkg/."}, wantErr: ErrSubdirInvalidSegment},
+			{name: "subdir whitespace", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a b"}, wantErr: ErrSubdirWhitespace},
+			{name: "subdir empty segment", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: "a//b"}, wantErr: ErrSubdirInvalidSegment},
+			{name: "subdir backslash", cfg: &storage.RepoConfig{Repo: "https://other.example/repo", VCS: "git", Display: "a b c", Subdir: `a\b`}, wantErr: ErrSubdirBackslash},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := fixer.Fix(tc.cfg); err == nil {
-					t.Errorf("expected error for %s, got nil", tc.name)
+				_, err := fixer.Fix(tc.cfg)
+				if !errors.Is(err, tc.wantErr) {
+					t.Errorf("Fix() error = %v, want %v", err, tc.wantErr)
 				}
 			})
 		}

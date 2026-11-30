@@ -40,7 +40,9 @@ func WithVCS(vcs string) Option {
 	}
 }
 
-// NewRegistry creates a validated Bitbucket [Registry].
+// NewRegistry creates a validated Bitbucket [Registry] (defaulting branch to
+// "main" and VCS to "git"). It returns an error if a configured branch is
+// empty or contains whitespace, or if VCS is not "git" or "hg".
 func NewRegistry(opts ...Option) (*Registry, error) {
 	r := &Registry{
 		branch: "main",

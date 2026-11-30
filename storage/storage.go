@@ -1,10 +1,12 @@
+// Package storage defines the repository configuration schema, the Storage
+// backend interface, and an in-memory LRU cache decorator.
 package storage
 
 import (
 	"context"
 )
 
-// RepoConfig holds the configuration for a single repository.
+// RepoConfig holds the vanity import metadata persisted for a single module path.
 type RepoConfig struct {
 	Repo    string `firestore:"repo" yaml:"repo" json:"repo"`
 	Display string `firestore:"display" yaml:"display" json:"display"`

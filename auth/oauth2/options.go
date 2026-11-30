@@ -39,7 +39,9 @@ type options struct {
 // Option configures the OAuth2 middleware and handlers.
 type Option func(*options)
 
-// WithAllowedEmails restricts access to specific email addresses.
+// WithAllowedEmails restricts access to the specified email addresses.
+// Addresses are normalized with strings.TrimSpace and strings.ToLower; empty
+// entries are ignored. Overwrites any previous email allowlist.
 func WithAllowedEmails(emails []string) Option {
 	return func(o *options) {
 		o.AllowedEmails = make(map[string]bool, len(emails))
@@ -51,7 +53,10 @@ func WithAllowedEmails(emails []string) Option {
 	}
 }
 
-// WithAllowedDomains restricts access to specific email domains.
+// WithAllowedDomains restricts access to email addresses whose domain matches
+// one of domains. Domains are normalized with strings.TrimSpace and
+// strings.ToLower; empty entries are ignored. Overwrites any previous domain
+// allowlist.
 func WithAllowedDomains(domains []string) Option {
 	return func(o *options) {
 		o.AllowedDomains = make(map[string]bool, len(domains))
@@ -74,7 +79,8 @@ func WithAuthCheck(check func(payload *idtoken.Payload) bool) Option {
 	}
 }
 
-// WithCookieName overrides the session cookie name (ignored if empty).
+// WithCookieName overrides the session cookie name (defaults to "session";
+// ignored if empty). The temporary CSRF state cookie always uses "oauth_state".
 func WithCookieName(name string) Option {
 	return func(o *options) {
 		if name != "" {
@@ -83,7 +89,9 @@ func WithCookieName(name string) Option {
 	}
 }
 
-// WithSecureCookie forces the Secure flag on OAuth state and session cookies.
+// WithSecureCookie forces the Secure attribute on both the CSRF state cookie
+// and the session cookie. When false (the default), Secure is enabled
+// automatically for HTTPS URLs and requests carrying X-Forwarded-Proto: https.
 func WithSecureCookie(secure bool) Option {
 	return func(o *options) {
 		o.SecureCookie = secure

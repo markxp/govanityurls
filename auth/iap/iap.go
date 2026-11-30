@@ -1,3 +1,5 @@
+// Package iap provides HTTP middleware for validating Google Cloud
+// Identity-Aware Proxy (IAP) JWT assertions.
 package iap
 
 import (
@@ -40,7 +42,9 @@ func WithLogger(logger AttrLogger) Option {
 	}
 }
 
-// WithJWTValidator overrides the JWT validation function (primarily for testing; ignored if nil).
+// WithJWTValidator overrides the JWT validation function used to verify
+// "x-goog-iap-jwt-assertion" tokens against audience (defaults to idtoken.Validate;
+// primarily intended for testing and ignored if nil).
 func WithJWTValidator(fn func(ctx context.Context, token, audience string) (*idtoken.Payload, error)) Option {
 	return func(v *validator) {
 		if fn != nil {
@@ -62,9 +66,12 @@ var (
 	errMissingAudience = errors.New("iap audience is not configured")
 )
 
-// New returns an HTTP middleware that enforces Google Cloud IAP JWT assertions against audience.
-// Requests fail closed with 401 Unauthorized when the header is missing, audience is empty,
-// or JWT validation fails.
+// New returns an HTTP middleware that verifies the "x-goog-iap-jwt-assertion"
+// request header against the expected IAP audience using idtoken.Validate
+// (overridable via WithJWTValidator).
+//
+// Requests fail closed with 401 Unauthorized when the assertion header is
+// missing, audience is empty/whitespace, or JWT validation returns an error.
 func New(audience string, opts ...Option) Middleware {
 	v := &validator{
 		audience:    strings.TrimSpace(audience),

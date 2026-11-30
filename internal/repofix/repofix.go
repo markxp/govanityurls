@@ -1,3 +1,5 @@
+// Package repofix validates and normalizes repository configurations against
+// registered source-hosting providers before storage persistence.
 package repofix
 
 import (
@@ -10,6 +12,21 @@ import (
 
 	"github.com/markxp/govanityurls/registry"
 	"github.com/markxp/govanityurls/storage"
+)
+
+// Validation errors returned by Fixer.Fix.
+var (
+	ErrNilConfig            = errors.New("repo config is required")
+	ErrRepoRequired         = errors.New("repo is required")
+	ErrInvalidRepoURL       = errors.New("invalid repo URL")
+	ErrInvalidRepoFormat    = errors.New(`"repo" is where the source code is stored, e.g. "https://github.com/user/code"`)
+	ErrVCSRequired          = errors.New("vcs is required")
+	ErrUnknownVCS           = errors.New(`unknown version control system (vcs), must be one of "git", "hg", "svn", "bzr", "fossil", or "mod"(Go 1.25+ module)`)
+	ErrDisplayRequired      = errors.New("display is required")
+	ErrInvalidDisplayFormat = errors.New(`"display" should have at least 3 fields: "home", "directory", "file" templates`)
+	ErrSubdirWhitespace     = errors.New("subdir must not contain whitespace")
+	ErrSubdirBackslash      = errors.New(`subdir must use forward slashes ('/') instead of backslashes`)
+	ErrSubdirInvalidSegment = errors.New("subdir must not contain empty, '.', or '..' path segments")
 )
 
 var (
@@ -45,7 +62,7 @@ func (f *Fixer) Add(reg registry.Registry) {
 // explicit non-empty Subdir is trimmed and validated.
 func (f *Fixer) Fix(config *storage.RepoConfig) (*storage.RepoConfig, error) {
 	if config == nil {
-		return nil, errors.New("repo config is required")
+		return nil, ErrNilConfig
 	}
 
 	config.Repo = strings.TrimSpace(config.Repo)
@@ -54,18 +71,21 @@ func (f *Fixer) Fix(config *storage.RepoConfig) (*storage.RepoConfig, error) {
 	config.Subdir = strings.Trim(strings.TrimSpace(config.Subdir), "/")
 
 	if config.Repo == "" {
-		return config, errors.New("repo is required")
+		return config, ErrRepoRequired
 	}
 	if err := validateSubdir(config.Subdir); err != nil {
 		return config, err
 	}
 
 	u, err := url.Parse(config.Repo)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return config, fmt.Errorf("invalid repo URL: %w", err)
+	if err != nil {
+		return config, fmt.Errorf("%w: %w", ErrInvalidRepoURL, err)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return config, ErrInvalidRepoURL
 	}
 	if u.Scheme != "https" {
-		return config, errors.New(`"repo" is where the source code is stored, e.g. "https://github.com/user/code"`)
+		return config, ErrInvalidRepoFormat
 	}
 
 	for _, reg := range f.registries {
@@ -78,24 +98,24 @@ func (f *Fixer) Fix(config *storage.RepoConfig) (*storage.RepoConfig, error) {
 	}
 
 	if !repoRe.MatchString(config.Repo) {
-		return config, errors.New(`"repo" is where the source code is stored, e.g. "https://github.com/user/code"`)
+		return config, ErrInvalidRepoFormat
 	}
 
 	if config.VCS == "" {
-		return config, errors.New("vcs is required")
+		return config, ErrVCSRequired
 	}
 	if !vcsRe.MatchString(config.VCS) {
-		return config, errors.New(`unknown version control system (vcs), must be one of "git", "hg", "svn", "bzr", "fossil", or "mod"(Go 1.25+ module)`)
+		return config, ErrUnknownVCS
 	}
 
 	if config.Display == "" {
-		return config, errors.New("display is required")
+		return config, ErrDisplayRequired
 	}
 
 	// Validate Display format: should have at least 3 fields (`home`, `directory`, `file` templates).
 	displayFields := strings.Fields(config.Display)
 	if len(displayFields) < 3 {
-		return config, errors.New(`"display" should have at least 3 fields: "home", "directory", "file" templates`)
+		return config, ErrInvalidDisplayFormat
 	}
 
 	return config, nil
@@ -106,14 +126,14 @@ func validateSubdir(subdir string) error {
 		return nil
 	}
 	if strings.ContainsFunc(subdir, unicode.IsSpace) {
-		return errors.New("subdir must not contain whitespace")
+		return ErrSubdirWhitespace
 	}
 	if strings.Contains(subdir, `\`) {
-		return errors.New(`subdir must use forward slashes ('/') instead of backslashes`)
+		return ErrSubdirBackslash
 	}
 	for _, seg := range strings.Split(subdir, "/") {
 		if seg == "" || seg == "." || seg == ".." {
-			return errors.New("subdir must not contain empty, '.', or '..' path segments")
+			return ErrSubdirInvalidSegment
 		}
 	}
 	return nil
