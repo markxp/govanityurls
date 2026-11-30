@@ -3,12 +3,12 @@ name: CI
 on:
   push:
     branches:
-      - main
+      - '**'
     tags:
       - 'v*'
   pull_request:
     branches:
-      - main
+      - '**'
 
 permissions:
   contents: read
@@ -41,3 +41,33 @@ jobs:
         run: |
           go test -tags=integration -c -o /dev/null ./contrib/gcp/firestore
           go test -tags=integration -c -o /dev/null ./contrib/gcp/cloudsourcerepo
+
+  e2e:
+    name: E2E Tests (Firestore Emulator)
+    needs: test
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      github.ref == 'refs/heads/release-candidate' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'release-candidate'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Google Cloud SDK & Firestore Emulator
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: cloud-firestore-emulator
+
+      - name: Run E2E tests (cmd/gae & cmd/run)
+        run: go test -race -count=1 -v -run TestMainE2E ./cmd/gae ./cmd/run
+
+      - name: Run Firestore integration tests
+        run: go test -race -count=1 -tags=integration -v ./contrib/gcp/firestore
