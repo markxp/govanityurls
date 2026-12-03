@@ -18,8 +18,8 @@ import (
 	"github.com/markxp/govanityurls/contrib/bitbucket"
 	"github.com/markxp/govanityurls/contrib/gcp/cloudsourcerepo"
 	firestorestore "github.com/markxp/govanityurls/contrib/gcp/firestore"
+	"github.com/markxp/govanityurls/contrib/gcp/gcplog"
 	"github.com/markxp/govanityurls/contrib/github"
-	"github.com/markxp/govanityurls/internal/gcplog"
 	"github.com/markxp/govanityurls/registry"
 )
 

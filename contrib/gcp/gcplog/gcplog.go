@@ -40,7 +40,7 @@ func (h *traceHandler) WithGroup(name string) slog.Handler {
 }
 
 // New creates a JSON slog.Logger targeting Google Cloud Logging structured trace correlation.
-func New(w io.Writer, projectID string, level slog.Level) *slog.Logger {
+func New(w io.Writer, projectID string, level slog.Leveler) *slog.Logger {
 	jsonHandler := slog.NewJSONHandler(w, &slog.HandlerOptions{
 		Level: level,
 	})
