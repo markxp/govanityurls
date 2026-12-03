@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/markxp/govanityurls/internal/ui"
 	"github.com/markxp/govanityurls/storage"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -19,7 +18,7 @@ type registerRepoPayload struct {
 }
 
 func (app *App) getRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
-	if err := ui.RenderAdminForm(w, ui.AdminFormData{Host: app.derivedHost(r)}); err != nil {
+	if err := app.renderer.RenderAdminForm(w, AdminFormData{Host: app.derivedHost(r)}); err != nil {
 		app.logger.LogAttrs(r.Context(), slog.LevelError, "Failed to render: GET /_admin", slog.Any("error", err))
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}
@@ -45,7 +44,7 @@ func (app *App) getRepoConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := ui.RenderAdminForm(w, ui.AdminFormData{
+	if err := app.renderer.RenderAdminForm(w, AdminFormData{
 		Host:    app.derivedHost(r),
 		Path:    path,
 		Repo:    config.Repo,
@@ -94,7 +93,7 @@ func (app *App) postRegisterRepoForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := ui.RenderAdminForm(w, ui.AdminFormData{
+	if err := app.renderer.RenderAdminForm(w, AdminFormData{
 		Host:    app.derivedHost(r),
 		Message: "The Go module is registered successfully!",
 	}); err != nil {
