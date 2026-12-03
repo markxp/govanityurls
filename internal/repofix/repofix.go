@@ -97,6 +97,21 @@ func (f *Fixer) Fix(config *storage.RepoConfig) (*storage.RepoConfig, error) {
 		}
 	}
 
+	if fields := strings.Fields(config.Display); len(fields) == 1 {
+		for _, reg := range f.registries {
+			if reg.Match(fields[0]) {
+				displayCfg := &storage.RepoConfig{Repo: fields[0]}
+				if err := reg.Normalize(displayCfg); err != nil {
+					return config, err
+				}
+				if displayCfg.Display != "" {
+					config.Display = displayCfg.Display
+				}
+				break
+			}
+		}
+	}
+
 	if !repoRe.MatchString(config.Repo) {
 		return config, ErrInvalidRepoFormat
 	}

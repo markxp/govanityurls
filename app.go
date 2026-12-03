@@ -184,7 +184,7 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 	if err := ui.RenderVanityPage(w, ui.VanityPageData{
 		Import:  importPath,
 		Subpath: subpath,
-		Repo:    config.Repo,
+		Repo:    sourceHomeURL(config.Display, config.Repo),
 	}); err != nil {
 		app.logger.LogAttrs(ctx, slog.LevelError, "Failed to render vanity page", slog.Any("error", err))
 		http.Error(w, "cannot render the page", http.StatusInternalServerError)
@@ -219,4 +219,12 @@ func (app *App) derivedHost(r *http.Request) string {
 		host = r.Host
 	}
 	return host
+}
+
+func sourceHomeURL(display, repo string) string {
+	fields := strings.Fields(display)
+	if len(fields) > 0 && (strings.HasPrefix(fields[0], "https://") || strings.HasPrefix(fields[0], "http://")) {
+		return fields[0]
+	}
+	return repo
 }

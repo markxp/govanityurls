@@ -558,8 +558,9 @@ var registerRepoTmpl = template.Must(template.New("registerRepo").Parse(`<!DOCTY
                 </div>
 
                 <div class="md-field">
-                    <label for="repo">Code Repository Address <span class="required-mark" aria-hidden="true">*</span></label>
-                    <input type="url" id="repo" name="repo" placeholder="https://github.com/user/repo" value="{{.Repo}}" inputmode="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
+                    <label for="repo">Repository / Module Proxy URL <span class="required-mark" aria-hidden="true">*</span></label>
+                    <p id="repo-help" class="field-hint">HTTPS Git repository URL or Go module proxy URL (e.g. Artifact Registry <code>*-go.pkg.dev</code>).</p>
+                    <input type="url" id="repo" name="repo" placeholder="https://github.com/user/repo" value="{{.Repo}}" aria-describedby="repo-help" inputmode="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
                 </div>
 
                 <div class="md-field">
@@ -575,14 +576,14 @@ var registerRepoTmpl = template.Must(template.New("registerRepo").Parse(`<!DOCTY
                 </div>
 
                 <div class="md-field">
-                    <label for="display">Display (Optional)</label>
-                    <p id="display-help" class="field-hint">Three space-separated templates for <code>go-source</code>. Auto-populated for registered providers.</p>
+                    <label for="display">Source / Display URL (Optional)</label>
+                    <p id="display-help" class="field-hint">Paste a registered source repo URL (auto-expanded) or three space-separated <code>go-source</code> templates.</p>
                     <input type="text" id="display" name="display" placeholder="home dir-template file-template" value="{{.Display}}" aria-describedby="display-help" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next">
                 </div>
 
                 <div class="md-field">
-                    <label for="subdir">Subdirectory (Optional)</label>
-                    <p id="subdir-help" class="field-hint">Explicit path within repository if <code>go.mod</code> is not at root.</p>
+                    <label for="subdir">Subdirectory (VCS Only, Optional)</label>
+                    <p id="subdir-help" class="field-hint">Explicit path within a VCS repository if <code>go.mod</code> is not at root (not used with <code>mod</code>).</p>
                     <input type="text" id="subdir" name="subdir" placeholder="submod" value="{{.Subdir}}" aria-describedby="subdir-help" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
                 </div>
 

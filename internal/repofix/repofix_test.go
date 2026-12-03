@@ -143,4 +143,54 @@ func TestFixer_NormalizeAndValidation(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("expands single-URL Display via matching registry while preserving mod Repo", func(t *testing.T) {
+		fixer := New(&mockRegistry{})
+		cfg, err := fixer.Fix(&storage.RepoConfig{
+			Repo:    "https://asia-east1-go.pkg.dev/my-project/go-modules",
+			VCS:     "mod",
+			Display: "https://example.com/user/repo.git",
+		})
+		if err != nil {
+			t.Fatalf("Fix() error = %v", err)
+		}
+		if cfg.Repo != "https://asia-east1-go.pkg.dev/my-project/go-modules" {
+			t.Errorf("Repo = %q, want mod proxy URL preserved", cfg.Repo)
+		}
+		if cfg.VCS != "mod" {
+			t.Errorf("VCS = %q, want mod", cfg.VCS)
+		}
+		wantDisplay := "https://example.com/user/repo https://example.com/user/repo{/dir} https://example.com/user/repo{/dir}/{file}#{line}"
+		if cfg.Display != wantDisplay {
+			t.Errorf("Display = %q, want %q", cfg.Display, wantDisplay)
+		}
+	})
+
+	t.Run("preserves explicit 3-part Display unchanged", func(t *testing.T) {
+		fixer := New(&mockRegistry{})
+		wantDisplay := "https://example.com/user/repo https://example.com/user/repo/tree/dev{/dir} https://example.com/user/repo/blob/dev{/dir}/{file}#L{line}"
+		cfg, err := fixer.Fix(&storage.RepoConfig{
+			Repo:    "https://asia-east1-go.pkg.dev/my-project/go-modules",
+			VCS:     "mod",
+			Display: wantDisplay,
+		})
+		if err != nil {
+			t.Fatalf("Fix() error = %v", err)
+		}
+		if cfg.Display != wantDisplay {
+			t.Errorf("Display = %q, want %q", cfg.Display, wantDisplay)
+		}
+	})
+
+	t.Run("unrecognized single-URL Display returns ErrInvalidDisplayFormat", func(t *testing.T) {
+		fixer := New(&mockRegistry{})
+		_, err := fixer.Fix(&storage.RepoConfig{
+			Repo:    "https://asia-east1-go.pkg.dev/my-project/go-modules",
+			VCS:     "mod",
+			Display: "https://unknown.example/user/repo",
+		})
+		if !errors.Is(err, ErrInvalidDisplayFormat) {
+			t.Fatalf("Fix() error = %v, want %v", err, ErrInvalidDisplayFormat)
+		}
+	})
 }

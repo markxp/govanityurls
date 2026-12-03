@@ -352,3 +352,34 @@ func TestRegisterShutdownFuncNilTaskClient(t *testing.T) {
 		t.Fatalf("Shutdown returned unexpected error: %v", err)
 	}
 }
+
+func TestHumanPageUsesDisplayHomeOverModProxyRepo(t *testing.T) {
+	store := &mockStorage{data: map[string]*storage.RepoConfig{
+		"/armod": {
+			Repo:    "https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules",
+			VCS:     "mod",
+			Display: "https://github.com/legispect/demo https://github.com/legispect/demo/tree/main{/dir} https://github.com/legispect/demo/blob/main{/dir}/{file}#L{line}",
+		},
+	}}
+	mux := newTestServer(store, nil, nil, nil, 300)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	resp, err := http.Get(ts.URL + "/armod")
+	if err != nil {
+		t.Fatalf("http.Get: %v", err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("io.ReadAll: %v", err)
+	}
+
+	body := string(data)
+	if !strings.Contains(body, "https://github.com/legispect/demo") {
+		t.Errorf("expected human landing page to link to GitHub home URL, got:\n%s", body)
+	}
+	if strings.Contains(body, "asia-east1-go.pkg.dev") {
+		t.Errorf("expected human landing page not to show raw Artifact Registry proxy URL")
+	}
+}
