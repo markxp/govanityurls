@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{{.Import}} - Go Module</title>
+    <style>{{styleCSS}}</style>
+</head>
+<body>
+    <main class="container">
+        <section class="md-card md-card-centered" aria-labelledby="module-heading">
+            <header>
+                <h1 id="module-heading">{{.Import}}</h1>
+                <p class="subtitle">Go vanity import path for <code>{{.Import}}</code>.</p>
+            </header>
+
+            <pre class="code-block">$ go get {{.Import}}</pre>
+
+            <div class="btn-group">
+                <a href="https://pkg.go.dev/{{.Import}}{{if .Subpath}}/{{.Subpath}}{{end}}" class="md-btn md-btn-filled">Documentation</a>
+                <a href="{{.Repo}}" class="md-btn md-btn-tonal">Source Code</a>
+            </div>
+
+            <nav class="card-footer-nav" aria-label="Secondary">
+                <a href="/">View all modules on this server</a>
+            </nav>
+        </section>
+    </main>
+</body>
+</html>

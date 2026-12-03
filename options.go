@@ -65,3 +65,15 @@ func WithLogger(logger AttrLogger) AppOption {
 		}
 	}
 }
+
+// WithPageRenderer sets a custom PageRenderer suite used for the human-facing
+// index, admin form, and module landing pages (ignored if nil; defaults to the
+// built-in embedded Material Design 3 renderer). Machine-readable "?go-get=1"
+// responses always use RenderGoGetMeta.
+func WithPageRenderer(renderer PageRenderer) AppOption {
+	return func(app *App) {
+		if renderer != nil {
+			app.renderer = renderer
+		}
+	}
+}

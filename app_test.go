@@ -383,3 +383,78 @@ func TestHumanPageUsesDisplayHomeOverModProxyRepo(t *testing.T) {
 		t.Errorf("expected human landing page not to show raw Artifact Registry proxy URL")
 	}
 }
+
+type customPageRenderer struct{}
+
+func (customPageRenderer) RenderIndex(w io.Writer, data IndexData) error {
+	_, err := io.WriteString(w, "custom-index:"+data.Host+":"+strings.Join(data.Paths, ","))
+	return err
+}
+
+func (customPageRenderer) RenderAdminForm(w io.Writer, data AdminFormData) error {
+	_, err := io.WriteString(w, "custom-admin:"+data.Host+":"+data.Path)
+	return err
+}
+
+func (customPageRenderer) RenderVanityPage(w io.Writer, data VanityPageData) error {
+	_, err := io.WriteString(w, "custom-vanity:"+data.Import+":"+data.Repo)
+	return err
+}
+
+func TestWithPageRenderer(t *testing.T) {
+	store := &mockStorage{data: map[string]*storage.RepoConfig{
+		"/custom": {
+			Repo:    "https://github.com/user/custom",
+			VCS:     "git",
+			Display: "https://github.com/user/custom https://github.com/user/custom/tree/main{/dir} https://github.com/user/custom/blob/main{/dir}/{file}#L{line}",
+		},
+	}}
+	app := NewApp(
+		store,
+		WithHost("example.com"),
+		WithPageRenderer(customPageRenderer{}),
+		WithPageRenderer(nil), // nil must be ignored cleanly
+	)
+	mux := http.NewServeMux()
+	app.RegisterHandlers(mux)
+
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	tests := []struct {
+		path string
+		want string
+	}{
+		{path: "/", want: "custom-index:example.com:/custom"},
+		{path: "/_admin", want: "custom-admin:example.com:"},
+		{path: "/custom", want: "custom-vanity:example.com/custom:https://github.com/user/custom"},
+	}
+
+	for _, tc := range tests {
+		resp, err := http.Get(ts.URL + tc.path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", tc.path, err)
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.path, err)
+		}
+		if got := string(data); got != tc.want {
+			t.Errorf("GET %s = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+
+	resp, err := http.Get(ts.URL + "/custom?go-get=1")
+	if err != nil {
+		t.Fatalf("GET /custom?go-get=1: %v", err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read ?go-get=1: %v", err)
+	}
+	if got := findMeta(data, "go-import"); got != "example.com/custom git https://github.com/user/custom" {
+		t.Errorf("go-import meta = %q, want built-in go-get output preserved", got)
+	}
+}

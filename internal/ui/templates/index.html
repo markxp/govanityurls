@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Go Modules | {{.Host}}</title>
+    <style>{{styleCSS}}</style>
+</head>
+<body>
+    <main class="container">
+        <section class="md-card" aria-labelledby="index-heading">
+            <header class="index-header">
+                <h1 id="index-heading">{{.Host}}</h1>
+                <p class="subtitle">Available Go Modules</p>
+            </header>
+            <ul class="module-list" role="list">
+                {{range .Paths}}
+                <li class="module-item">
+                    <a class="module-link" href="https://pkg.go.dev/{{$.Host}}/{{.}}">{{$.Host}}/{{.}}</a>
+                </li>
+                {{else}}
+                <li class="empty-state">No modules found.</li>
+                {{end}}
+            </ul>
+            <nav class="card-footer-nav" aria-label="Administration">
+                <a class="md-btn md-btn-outlined" href="/_admin">Manage Modules</a>
+            </nav>
+        </section>
+    </main>
+</body>
+</html>

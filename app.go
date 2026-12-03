@@ -17,6 +17,7 @@ package govanityurls
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -29,6 +30,23 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// IndexData holds the template parameters for the root module listing page.
+type IndexData = ui.IndexData
+
+// AdminFormData holds the template parameters for the administrative module registration form.
+type AdminFormData = ui.AdminFormData
+
+// VanityPageData holds the template parameters for the human-facing module landing page.
+type VanityPageData = ui.VanityPageData
+
+// PageRenderer renders human-facing HTML responses for the module index,
+// admin registration form, and browser module landing page.
+type PageRenderer interface {
+	RenderIndex(w io.Writer, data IndexData) error
+	RenderAdminForm(w io.Writer, data AdminFormData) error
+	RenderVanityPage(w io.Writer, data VanityPageData) error
+}
+
 // App represents a configured Go vanity URL HTTP application.
 type App struct {
 	host          string
@@ -38,12 +56,14 @@ type App struct {
 	fixer         *repofix.Fixer
 	taskSubmitter TaskSubmitter
 	logger        AttrLogger
+	renderer      PageRenderer
 }
 
 // NewApp creates a new App backed by store and configured via functional AppOptions.
 // By default cacheMaxAge is 300 seconds, host falls back to the request Host header,
-// logger defaults to slog.Default(), and no provider registries are registered
-// unless supplied via WithRegistries. It panics if store is nil.
+// logger defaults to slog.Default(), renderer defaults to the built-in Material Design 3
+// pages, and no provider registries are registered unless supplied via WithRegistries.
+// It panics if store is nil.
 func NewApp(store storage.Storage, opts ...AppOption) *App {
 	if store == nil {
 		panic("govanityurls: NewApp requires a non-nil storage.Storage")
@@ -54,6 +74,7 @@ func NewApp(store storage.Storage, opts ...AppOption) *App {
 		storage:     store,
 		fixer:       repofix.New(),
 		logger:      slog.Default(),
+		renderer:    ui.DefaultRenderer{},
 	}
 
 	for _, opt := range opts {
@@ -90,7 +111,7 @@ func (app *App) getIndex(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
-	if err := ui.RenderIndex(w, ui.IndexData{
+	if err := app.renderer.RenderIndex(w, IndexData{
 		Host:  host,
 		Paths: paths,
 	}); err != nil {
@@ -181,7 +202,7 @@ func (app *App) getRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := ui.RenderVanityPage(w, ui.VanityPageData{
+	if err := app.renderer.RenderVanityPage(w, VanityPageData{
 		Import:  importPath,
 		Subpath: subpath,
 		Repo:    sourceHomeURL(config.Display, config.Repo),

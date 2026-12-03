@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Register Go Module | {{.Host}}</title>
+    <style>{{styleCSS}}</style>
+</head>
+<body>
+    <main class="container">
+        <section class="md-card" aria-labelledby="admin-heading">
+            <header>
+                <h1 id="admin-heading">Register a Go Module</h1>
+                <p class="subtitle">Register or update a Go vanity import mapping on <code>{{.Host}}</code>.</p>
+            </header>
+
+            <form method="POST" action="/_admin">
+                <div class="md-field">
+                    <label for="path">Path <span class="required-mark" aria-hidden="true">*</span></label>
+                    <p id="path-help" class="field-hint">Served at <code>{{.Host}}/&lt;path&gt;</code>.</p>
+                    <input type="text" id="path" name="path" placeholder="my-repo" value="{{.Path}}" aria-describedby="path-help" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
+                </div>
+
+                <div class="md-field">
+                    <label for="repo">Repository / Module Proxy URL <span class="required-mark" aria-hidden="true">*</span></label>
+                    <p id="repo-help" class="field-hint">HTTPS Git repository URL or Go module proxy URL (e.g. Artifact Registry <code>*-go.pkg.dev</code>).</p>
+                    <input type="url" id="repo" name="repo" placeholder="https://github.com/user/repo" value="{{.Repo}}" aria-describedby="repo-help" inputmode="url" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
+                </div>
+
+                <div class="md-field">
+                    <label for="vcs">Version Control System</label>
+                    <select name="vcs" id="vcs">
+                        <option value="git" {{if eq .VCS "git"}}selected{{end}}>Git</option>
+                        <option value="hg" {{if eq .VCS "hg"}}selected{{end}}>Mercurial</option>
+                        <option value="svn" {{if eq .VCS "svn"}}selected{{end}}>Subversion</option>
+                        <option value="bzr" {{if eq .VCS "bzr"}}selected{{end}}>Bazaar</option>
+                        <option value="fossil" {{if eq .VCS "fossil"}}selected{{end}}>Fossil</option>
+                        <option value="mod" {{if eq .VCS "mod"}}selected{{end}}>Go Module Proxy Protocol (Go 1.25+)</option>
+                    </select>
+                </div>
+
+                <div class="md-field">
+                    <label for="display">Source / Display URL (Optional)</label>
+                    <p id="display-help" class="field-hint">Paste a registered source repo URL (auto-expanded) or three space-separated <code>go-source</code> templates.</p>
+                    <input type="text" id="display" name="display" placeholder="home dir-template file-template" value="{{.Display}}" aria-describedby="display-help" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="next">
+                </div>
+
+                <div class="md-field">
+                    <label for="subdir">Subdirectory (VCS Only, Optional)</label>
+                    <p id="subdir-help" class="field-hint">Explicit path within a VCS repository if <code>go.mod</code> is not at root (not used with <code>mod</code>).</p>
+                    <input type="text" id="subdir" name="subdir" placeholder="submod" value="{{.Subdir}}" aria-describedby="subdir-help" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="done">
+                </div>
+
+                <button type="submit" class="md-btn md-btn-filled md-btn-full">Register / Update Module</button>
+            </form>
+
+            {{if .Message}}
+            <div class="status-banner" role="status">
+                {{.Message}}
+            </div>
+            {{end}}
+
+            <nav class="card-footer-nav" aria-label="Secondary">
+                <a href="/">Back to Module List</a>
+            </nav>
+        </section>
+
+        <section class="md-card" aria-labelledby="help-structure-heading">
+            <h2 id="help-structure-heading">Help: Source Code vs. Go Module</h2>
+            <ol class="help-list">
+                <li><strong>Simple module:</strong> Repo path matches module path (1:1 mapping).</li>
+                <li><strong>Submodule:</strong> If <code>/submod</code> has its own <code>go.mod</code>, register <code>path="repo/submod"</code> and explicit <code>subdir="submod"</code>.</li>
+                <li><strong>Subpackage:</strong> If <code>/subpkg</code> is only a package inside the root module, register the root module only (<code>path="repo"</code>).</li>
+            </ol>
+        </section>
+
+        <section class="md-card" aria-labelledby="help-display-heading">
+            <h2 id="help-display-heading">Help: go-source Display String</h2>
+            <p>Determines how <code>pkg.go.dev</code> links to source files using three templates: <code>&lt;home&gt; &lt;directory&gt; &lt;file&gt;</code>.</p>
+            <ul class="help-list">
+                <li><strong>GitHub:</strong> <code>https://github.com/&lt;user&gt;/&lt;repo&gt; https://github.com/&lt;user&gt;/&lt;repo&gt;/tree/main{/dir} https://github.com/&lt;user&gt;/&lt;repo&gt;/blob/main{/dir}/{file}#L{line}</code></li>
+                <li><strong>GitLab:</strong> <code>https://gitlab.com/&lt;user&gt;/&lt;repo&gt; https://gitlab.com/&lt;user&gt;/&lt;repo&gt;/-/tree/main{/dir} https://gitlab.com/&lt;user&gt;/&lt;repo&gt;/-/blob/main{/dir}/{file}#L{line}</code></li>
+                <li><strong>Bitbucket:</strong> <code>https://bitbucket.org/&lt;user&gt;/&lt;repo&gt; https://bitbucket.org/&lt;user&gt;/&lt;repo&gt;/src/main{/dir} https://bitbucket.org/&lt;user&gt;/&lt;repo&gt;/src/main{/dir}/{file}#lines-{line}</code></li>
+                <li><strong>Cloud Source Repositories:</strong> <code>https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt; https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt;/+/main:{dir} https://source.cloud.google.com/&lt;project&gt;/&lt;repo&gt;/+/main:{dir}/{file}#L{line}</code></li>
+            </ul>
+        </section>
+    </main>
+</body>
+</html>
