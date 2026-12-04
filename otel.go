@@ -44,5 +44,5 @@ func instrumentRoute(pattern string, handler http.Handler, opts ...otelhttp.Opti
 		}
 		handler.ServeHTTP(w, r)
 	})
-	return otelhttp.NewHandler(inner, pattern, opts...)
+	return otelhttp.NewHandler(inner, "", opts...)
 }
