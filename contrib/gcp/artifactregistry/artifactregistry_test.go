@@ -14,7 +14,7 @@ func TestRegistry_Match(t *testing.T) {
 		url  string
 		want bool
 	}{
-		{"https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules", true},
+		{"https://asia-east1-go.pkg.dev/example-project/go-modules", true},
 		{"https://us-central1-go.pkg.dev/my-project/my-repo/", true},
 		{"https://asia-east1-docker.pkg.dev/my-project/my-repo", false},
 		{"https://asia-east1-go.pkg.dev/my-project", false},
@@ -36,26 +36,26 @@ func TestRegistry_Normalize(t *testing.T) {
 
 	t.Run("normalizes URL and defaults VCS to mod", func(t *testing.T) {
 		cfg := &storage.RepoConfig{
-			Repo:    "  https://ASIA-EAST1-go.pkg.dev/gocode-vanity-urls/go-modules/ ",
-			Display: "https://github.com/legispect/demo",
+			Repo:    "  https://ASIA-EAST1-go.pkg.dev/example-project/go-modules/ ",
+			Display: "https://github.com/example/demo",
 		}
 		if err := reg.Normalize(cfg); err != nil {
 			t.Fatalf("Normalize() error = %v", err)
 		}
-		if cfg.Repo != "https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules" {
+		if cfg.Repo != "https://asia-east1-go.pkg.dev/example-project/go-modules" {
 			t.Errorf("Repo = %q", cfg.Repo)
 		}
 		if cfg.VCS != "mod" {
 			t.Errorf("VCS = %q, want mod", cfg.VCS)
 		}
-		if cfg.Display != "https://github.com/legispect/demo" {
+		if cfg.Display != "https://github.com/example/demo" {
 			t.Errorf("Display modified unexpectedly: %q", cfg.Display)
 		}
 	})
 
 	t.Run("rejects non-mod VCS", func(t *testing.T) {
 		cfg := &storage.RepoConfig{
-			Repo: "https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules",
+			Repo: "https://asia-east1-go.pkg.dev/example-project/go-modules",
 			VCS:  "git",
 		}
 		if err := reg.Normalize(cfg); !errors.Is(err, ErrUnsupportedVCS) {
@@ -65,7 +65,7 @@ func TestRegistry_Normalize(t *testing.T) {
 
 	t.Run("rejects subdir", func(t *testing.T) {
 		cfg := &storage.RepoConfig{
-			Repo:   "https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules",
+			Repo:   "https://asia-east1-go.pkg.dev/example-project/go-modules",
 			VCS:    "mod",
 			Subdir: "pkg/sub",
 		}
