@@ -356,9 +356,9 @@ func TestRegisterShutdownFuncNilTaskClient(t *testing.T) {
 func TestHumanPageUsesDisplayHomeOverModProxyRepo(t *testing.T) {
 	store := &mockStorage{data: map[string]*storage.RepoConfig{
 		"/armod": {
-			Repo:    "https://asia-east1-go.pkg.dev/gocode-vanity-urls/go-modules",
+			Repo:    "https://asia-east1-go.pkg.dev/example-project/go-modules",
 			VCS:     "mod",
-			Display: "https://github.com/legispect/demo https://github.com/legispect/demo/tree/main{/dir} https://github.com/legispect/demo/blob/main{/dir}/{file}#L{line}",
+			Display: "https://github.com/example/demo https://github.com/example/demo/tree/main{/dir} https://github.com/example/demo/blob/main{/dir}/{file}#L{line}",
 		},
 	}}
 	mux := newTestServer(store, nil, nil, nil, 300)
@@ -376,7 +376,7 @@ func TestHumanPageUsesDisplayHomeOverModProxyRepo(t *testing.T) {
 	}
 
 	body := string(data)
-	if !strings.Contains(body, "https://github.com/legispect/demo") {
+	if !strings.Contains(body, "https://github.com/example/demo") {
 		t.Errorf("expected human landing page to link to GitHub home URL, got:\n%s", body)
 	}
 	if strings.Contains(body, "asia-east1-go.pkg.dev") {
